@@ -936,7 +936,7 @@ class DownloaderApp (QWidget ):
         settings['add_info_in_pdf'] = self.add_info_in_pdf_setting
         settings['combined_download_pdf'] = getattr(self, 'combined_download_pdf_setting', False)
         settings['date_filter_enabled'] = self.date_filter_checkbox.isChecked() if hasattr(self, 'date_filter_checkbox') else False
-        settings['date_filter_mode'] = getattr(self, 'date_filter_mode', 'exact')
+        settings['date_filter_mode'] = getattr(self, 'date_filter_mode', 'after')
         settings['date_filter_start'] = self.date_filter_start_input.date().toString("yyyy-MM-dd") if hasattr(self, 'date_filter_start_input') else ""
         settings['date_filter_end'] = self.date_filter_end_input.date().toString("yyyy-MM-dd") if hasattr(self, 'date_filter_end_input') else ""
         settings['keep_duplicates_mode'] = self.keep_duplicates_mode
@@ -3828,12 +3828,12 @@ class DownloaderApp (QWidget ):
 
     def _on_date_filter_mode_clicked(self):
         modes = [DATE_FILTER_EXACT, DATE_FILTER_AFTER, DATE_FILTER_BEFORE, DATE_FILTER_RANGE]
-        curr_mode = getattr(self, 'date_filter_mode', DATE_FILTER_EXACT)
+        curr_mode = getattr(self, 'date_filter_mode', DATE_FILTER_AFTER)
         try:
             curr_idx = modes.index(curr_mode)
             next_mode = modes[(curr_idx + 1) % len(modes)]
         except ValueError:
-            next_mode = DATE_FILTER_EXACT
+            next_mode = DATE_FILTER_AFTER
         self.date_filter_mode = next_mode
         self.settings.setValue(DATE_FILTER_MODE_KEY, next_mode)
         self._update_date_filter_mode_button_text()
@@ -5795,7 +5795,7 @@ class DownloaderApp (QWidget ):
             'user_data_path': getattr(self, 'user_data_path', ""),
             'export_all_links_mode': getattr(self, 'is_export_all_links_session', False),
             'date_filter_enabled': self.date_filter_checkbox.isChecked() if hasattr(self, 'date_filter_checkbox') and self.date_filter_checkbox else False,
-            'date_filter_mode': getattr(self, 'date_filter_mode', DATE_FILTER_EXACT),
+            'date_filter_mode': getattr(self, 'date_filter_mode', DATE_FILTER_AFTER),
             'date_filter_start': self.date_filter_start_input.date().toString("yyyy-MM-dd") if hasattr(self, 'date_filter_start_input') and self.date_filter_start_input else "",
             'date_filter_end': self.date_filter_end_input.date().toString("yyyy-MM-dd") if hasattr(self, 'date_filter_end_input') and self.date_filter_end_input else ""
         }
@@ -5826,7 +5826,7 @@ class DownloaderApp (QWidget ):
                 'fetch_all_first': True,
                 'proxies': self._get_current_ui_settings_as_dict().get('proxies'),
                 'date_filter_enabled': args_template.get('date_filter_enabled', False),
-                'date_filter_mode': args_template.get('date_filter_mode', DATE_FILTER_EXACT),
+                'date_filter_mode': args_template.get('date_filter_mode', DATE_FILTER_AFTER),
                 'date_filter_start': args_template.get('date_filter_start', ''),
                 'date_filter_end': args_template.get('date_filter_end', '')
             }
@@ -6606,7 +6606,7 @@ class DownloaderApp (QWidget ):
                 fetch_all_first=worker_args_template.get('fetch_first', False),
                 proxies=worker_args_template.get('proxies'),
                 date_filter_enabled=worker_args_template.get('date_filter_enabled', False),
-                date_filter_mode=worker_args_template.get('date_filter_mode', 'exact'),
+                date_filter_mode=worker_args_template.get('date_filter_mode', 'after'),
                 date_filter_start=worker_args_template.get('date_filter_start', ''),
                 date_filter_end=worker_args_template.get('date_filter_end', '')
             )
@@ -6642,7 +6642,7 @@ class DownloaderApp (QWidget ):
 
                     # Defense in depth: ensure date filter matching before queuing
                     if worker_args_template.get('date_filter_enabled', False):
-                        df_m = worker_args_template.get('date_filter_mode', 'exact')
+                        df_m = worker_args_template.get('date_filter_mode', 'after')
                         df_s = worker_args_template.get('date_filter_start', '')
                         df_e = worker_args_template.get('date_filter_end', '')
                         new_posts_to_process = [
@@ -7033,7 +7033,7 @@ class DownloaderApp (QWidget ):
             if hasattr(self, 'date_filter_start_input') and self.date_filter_start_input:
                 self.date_filter_start_input.setEnabled(df_checked)
             if hasattr(self, 'date_filter_end_input') and self.date_filter_end_input:
-                is_range = (getattr(self, 'date_filter_mode', DATE_FILTER_EXACT) == DATE_FILTER_RANGE)
+                is_range = (getattr(self, 'date_filter_mode', DATE_FILTER_AFTER) == DATE_FILTER_RANGE)
                 self.date_filter_end_input.setEnabled(df_checked and is_range)
         if self .cancel_btn :self .cancel_btn .setEnabled (download_is_active_or_paused and not getattr(self, 'is_silent_background_sync', False))
         if self .pause_btn :
@@ -7127,7 +7127,7 @@ class DownloaderApp (QWidget ):
         self ._update_folder_scope_button_text ()
 
         self.date_filter_enabled = False
-        self.date_filter_mode = DATE_FILTER_EXACT
+        self.date_filter_mode = DATE_FILTER_AFTER
         if hasattr(self, 'date_filter_checkbox') and self.date_filter_checkbox:
             self.date_filter_checkbox.setChecked(False)
         self._update_date_filter_mode_button_text()

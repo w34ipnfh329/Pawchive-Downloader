@@ -195,7 +195,7 @@ class PostProcessorWorker:
                  create_postid_files=True,
                  combined_download_pdf=False,
                  date_filter_enabled=False,
-                 date_filter_mode="exact",
+                 date_filter_mode="after",
                  date_filter_start="",
                  date_filter_end=""
                  ):
@@ -3233,7 +3233,7 @@ class DownloadThread(QThread):
                  create_postid_files=True,
                  combined_download_pdf=False,
                  date_filter_enabled=False,
-                 date_filter_mode="exact",
+                 date_filter_mode="after",
                  date_filter_start="",
                  date_filter_end=""
                  ): 
@@ -3392,7 +3392,7 @@ class DownloadThread(QThread):
                 fetch_all_first=self.fetch_first,
                 proxies=self.proxies,
                 date_filter_enabled=getattr(self, 'date_filter_enabled', False),
-                date_filter_mode=getattr(self, 'date_filter_mode', 'exact'),
+                date_filter_mode=getattr(self, 'date_filter_mode', 'after'),
                 date_filter_start=getattr(self, 'date_filter_start', ''),
                 date_filter_end=getattr(self, 'date_filter_end', '')
             )

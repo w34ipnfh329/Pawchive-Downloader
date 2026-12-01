@@ -265,7 +265,7 @@ def download_from_api(
     fetch_all_first=False,
     proxies=None,
     date_filter_enabled=False,
-    date_filter_mode=DATE_FILTER_EXACT,
+    date_filter_mode=DATE_FILTER_AFTER,
     date_filter_start="",
     date_filter_end="",
     **kwargs

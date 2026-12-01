@@ -1292,7 +1292,7 @@ class PostsTableModel(QAbstractTableModel):
             raw = str(p.get("published") or p.get("added") or "").strip()[:10]
             if not raw:
                 return False
-            mode = date_filter.get("mode", DATE_FILTER_EXACT)
+            mode = date_filter.get("mode", DATE_FILTER_AFTER)
             start = (date_filter.get("start") or "").strip()
             end = (date_filter.get("end") or "").strip()
             if mode == DATE_FILTER_EXACT:
@@ -2569,11 +2569,11 @@ class PostsTabWidget(QWidget):
 
     def _cycle_posts_date_filter_mode(self):
         modes = [DATE_FILTER_EXACT, DATE_FILTER_AFTER, DATE_FILTER_BEFORE, DATE_FILTER_RANGE]
-        curr = getattr(self, 'posts_date_filter_mode', DATE_FILTER_EXACT)
+        curr = getattr(self, 'posts_date_filter_mode', DATE_FILTER_AFTER)
         try:
             nxt = modes[(modes.index(curr) + 1) % len(modes)]
         except ValueError:
-            nxt = DATE_FILTER_EXACT
+            nxt = DATE_FILTER_AFTER
         self.posts_date_filter_mode = nxt
         labels = {
             DATE_FILTER_EXACT: "Exact Date",
@@ -2593,7 +2593,7 @@ class PostsTabWidget(QWidget):
     def _on_posts_date_filter_toggled(self, checked: bool):
         self.posts_date_filter_mode_btn.setEnabled(checked)
         self.posts_date_filter_start.setEnabled(checked)
-        is_range = (getattr(self, 'posts_date_filter_mode', DATE_FILTER_EXACT) == DATE_FILTER_RANGE)
+        is_range = (getattr(self, 'posts_date_filter_mode', DATE_FILTER_AFTER) == DATE_FILTER_RANGE)
         self.posts_date_filter_end.setEnabled(checked and is_range)
         self._apply_posts_date_filter()
 
@@ -2602,7 +2602,7 @@ class PostsTabWidget(QWidget):
             return None
         return {
             'enabled': True,
-            'mode': getattr(self, 'posts_date_filter_mode', DATE_FILTER_EXACT),
+            'mode': getattr(self, 'posts_date_filter_mode', DATE_FILTER_AFTER),
             'start': self.posts_date_filter_start.date().toString("yyyy-MM-dd"),
             'end': self.posts_date_filter_end.date().toString("yyyy-MM-dd"),
         }

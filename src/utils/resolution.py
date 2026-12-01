@@ -236,7 +236,7 @@ def setup_ui(main_app):
     is_df_enabled = getattr(main_app, 'date_filter_enabled', False)
     main_app.date_filter_mode_button.setEnabled(is_df_enabled)
     main_app.date_filter_start_input.setEnabled(is_df_enabled)
-    is_range = (getattr(main_app, 'date_filter_mode', DATE_FILTER_EXACT) == DATE_FILTER_RANGE)
+    is_range = (getattr(main_app, 'date_filter_mode', DATE_FILTER_AFTER) == DATE_FILTER_RANGE)
     main_app.date_filter_sep_label.setVisible(is_range)
     main_app.date_filter_end_input.setVisible(is_range)
     main_app.date_filter_end_input.setEnabled(is_df_enabled and is_range)

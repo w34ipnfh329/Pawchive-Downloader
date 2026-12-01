@@ -202,7 +202,7 @@ class DownloadManager:
                     cookies_dict=None,
                     proxies=proxies,
                     date_filter_enabled=config.get('date_filter_enabled', False),
-                    date_filter_mode=config.get('date_filter_mode', 'exact'),
+                    date_filter_mode=config.get('date_filter_mode', 'after'),
                     date_filter_start=config.get('date_filter_start', ''),
                     date_filter_end=config.get('date_filter_end', '')
                 )
@@ -278,7 +278,7 @@ class DownloadManager:
             'visual_sort_active': config.get('visual_sort_active', False),
             'user_data_path': config.get('user_data_path', None),
             'date_filter_enabled': config.get('date_filter_enabled', False),
-            'date_filter_mode': config.get('date_filter_mode', 'exact'),
+            'date_filter_mode': config.get('date_filter_mode', 'after'),
             'date_filter_start': config.get('date_filter_start', ''),
             'date_filter_end': config.get('date_filter_end', '')
         }
