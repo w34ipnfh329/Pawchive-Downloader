@@ -59,6 +59,7 @@ class ExportOptionsDialog(QDialog):
         layout.addWidget(self.radio_link_only)
 
         self.radio_with_details = QRadioButton()
+        self.radio_with_details.setChecked(True)
         self.radio_group.addButton(self.radio_with_details, self.EXPORT_MODE_WITH_DETAILS)
         layout.addWidget(self.radio_with_details)
 

@@ -22,6 +22,7 @@ from urllib .parse import urlparse
 import requests
 import cloudscraper 
 import shutil
+import subprocess
 try:
     import imagehash
     IMAGEHASH_AVAILABLE = True
@@ -64,7 +65,7 @@ except ImportError:
 from .api_client import download_from_api, fetch_post_comments, fetch_single_post_data, fetch_post_revisions, fetch_creator_profile
 from ..services.multipart_downloader import download_file_in_parts, MULTIPART_DOWNLOADER_AVAILABLE
 from ..services.drive_downloader import (
-    download_mega_file, download_gdrive_file, download_dropbox_file
+    download_mega_file, download_gdrive_file, download_dropbox_file, download_mediafire_file
 )
 from ..utils.file_utils import (
     is_image, is_video, is_zip, is_rar, is_archive, is_audio, KNOWN_NAMES,
@@ -82,6 +83,24 @@ from ..ui.dialogs.SinglePDF import create_individual_pdf
 
 GLOBAL_FILE_LOCK = threading.Lock()
 
+def write_metadata(path, url):
+    
+    if os.path.exists(os.path.join(path, "info.json")):
+        return
+    
+    cmd = [
+        "E:\\Misc\\Toolbox\\External\\Gallery-DL\\gallery-dl.exe",
+        "-q",
+        "--config-ignore",
+        "--write-info-json",
+        "--no-download",
+        "-D",
+        path,
+        url
+    ]
+    
+    subprocess.run(cmd, capture_output=False, text=False, check=False)
+
 def robust_clean_name(name):
     """A more robust function to remove illegal characters for filenames and folders."""
     if not name:
@@ -98,7 +117,7 @@ def robust_clean_name(name):
 class PostProcessorSignals (QObject ):
     progress_signal =Signal (str )
     file_download_status_signal =Signal (bool )
-    external_link_signal =Signal (str ,str ,str ,str ,str )
+    external_link_signal = Signal(str, str, str, str, str, str)
     file_progress_signal =Signal (str ,object )
     file_successfully_downloaded_signal =Signal (dict )
     missed_character_post_signal =Signal (str ,str )
@@ -140,7 +159,7 @@ class PostProcessorWorker:
                  creator_download_folder_ignore_words=None,
                  manga_global_file_counter_ref=None,
                  use_date_prefix_for_subfolder=False,
-                 date_prefix_format="YYYY-MM-DD", 
+                 date_prefix_format="[YYYY-MM-DD]",
                  keep_in_post_duplicates=False,
                  keep_duplicates_mode=DUPLICATE_HANDLING_HASH,
                  keep_duplicates_limit=0,
@@ -925,30 +944,86 @@ class PostProcessorWorker:
         max_retries = 3
         if not self.keep_in_post_duplicates:
             final_save_path_check = os.path.join(target_folder_path, filename_to_save_in_main_path)
-            if os.path.exists(final_save_path_check):
-                try:
-                    parsed_url = urlparse(file_url)
-                    url_stem = os.path.basename(parsed_url.path).split('.')[0]
-                    # Fix: Kemono CDN uses 64-char SHA-256 hex as filename stem.
-                    # Compare url_stem to disk SHA-256. For non-hex stems,
-                    # trust filename uniqueness and skip immediately.
-                    if len(url_stem) == 64 and all(c in '0123456789abcdef' for c in url_stem.lower()):
-                        self.logger(f"   ⚠️ File '{filename_to_save_in_main_path}' exists. Verifying SHA-256 hash...")
-                        hash_from_disk = hashlib.sha256()
-                        with open(final_save_path_check, 'rb') as f:
-                            for chunk in iter(lambda: f.read(8192), b""):
-                                hash_from_disk.update(chunk)
-                        if url_stem.lower() == hash_from_disk.hexdigest():
-                            self.logger(f"   -> Skip (Hash Match): The existing file is a perfect match.")
-                            return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
+            
+            files = [final_save_path_check]
+            
+            if os.path.exists(target_folder_path):
+                write_metadata(download_directory, post_url)
+            
+            if not os.path.exists(final_save_path_check):
+                for entry in os.scandir(target_folder_path):
+                    if not entry.is_file():
+                        continue
+
+                    candidate_ext = os.path.splitext(entry.name)[1].lower()
+                    wanted_ext = os.path.splitext(filename_to_save_in_main_path)[1].lower()
+                    
+                    if candidate_ext != wanted_ext:
+                        continue
+                    
+                    files.append(entry.path)
+                    continue
+
+            for file in files:
+                if os.path.exists(final_save_path_check):
+                    try:
+                        parsed_url = urlparse(file_url)
+                        url_stem = os.path.basename(parsed_url.path).split('.')[0]
+                        # Fix: Kemono CDN uses 64-char SHA-256 hex as filename stem.
+                        # Compare url_stem to disk SHA-256. For non-hex stems,
+                        # trust filename uniqueness and skip immediately.
+                        if len(url_stem) == 64 and all(c in '0123456789abcdef' for c in url_stem.lower()):
+                            self.logger(f"   ⚠️ File '{filename_to_save_in_main_path}' exists. Verifying SHA-256 hash...")
+                            hash_from_disk = hashlib.sha256()
+                            with open(file, 'rb') as f:
+                                for chunk in iter(lambda: f.read(8192), b""):
+                                    hash_from_disk.update(chunk)
+                            if url_stem.lower() == hash_from_disk.hexdigest():
+                                self.logger(f"   -> Skip (Hash Match): The existing file is a perfect match.")
+                                
+                                if getattr(self, 'platform_db', None):
+                                    try:
+                                        creator_name = None
+                                        if (
+                                            isinstance(self.creator_name_cache, dict)
+                                            and getattr(self, 'service', None)
+                                            and getattr(self, 'user_id', None)
+                                        ):
+                                            creator_name = self.creator_name_cache.get(
+                                                (str(self.service).lower(), str(self.user_id))
+                                            )
+
+                                        if not creator_name:
+                                            creator_name = (
+                                                self.post.get('user')
+                                                or os.path.basename(os.path.dirname(file))
+                                            )
+
+                                        self.platform_db.record_download(
+                                            creator_name=creator_name,
+                                            file_hash=url_stem,
+                                            phash=None,
+                                            post_id=str(original_post_id_for_log),
+                                            original_filename=api_original_filename,
+                                            saved_filename=os.path.basename(file),
+                                            creator_id=str(self.user_id),
+                                            service=getattr(self, 'service', None),
+                                            saved_path=os.path.abspath(file)
+                                        )
+                                        
+                                        self.logger(f"   🗃️ Recorded existing file in database: '{file}'")
+                                    except Exception as e:
+                                        self.logger(f"   ⚠️ Could not record existing file in database: {e}")
+                                return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
+                            else:
+                                self.logger(f"   -> Hash Mismatch. Existing file differs. Downloading with a suffix.")
                         else:
-                            self.logger(f"   -> Hash Mismatch. Existing file differs. Downloading with a suffix.")
-                    else:
-                        # Non-hash filename: filename uniqueness is the dedup key, skip.
-                        self.logger(f"   -> Skip (Exists): '{filename_to_save_in_main_path}' already downloaded.")
-                        return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
-                except Exception as e:
-                    self.logger(f"   ⚠️ Could not perform hash check for existing file: {e}. Re-downloading with a suffix to be safe.")
+                            # Non-hash filename: filename uniqueness is the dedup key, skip.
+                            self.logger(f"   -> Skip (Exists): '{filename_to_save_in_main_path}' already downloaded.")
+                            return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
+                    except Exception as e:
+                        self.logger(f"   ⚠️ Could not perform hash check for existing file: {e}. Re-downloading with a suffix to be safe.")
+        
         
         # Pawchive.st exclusive: if the post's preview_state is "pending", the file
         # likely hasn't been imported yet — a single attempt is enough to surface that.
@@ -1683,7 +1758,7 @@ class PostProcessorWorker:
                 if preview_state == 'pending':
                     _is_pawchive_pending_post = True
                     self.logger(
-                        f"   ⏳ [Pawchive] Post {post_id} ('{post_title[:50]}') has "
+                        f"   ⏳ [Pawchive] Post {post_id} ('{post_title[:300]}') has "
                         f"preview_state='pending'. Files may not be imported yet. "
                         f"Will attempt download once per file without retrying."
                     )
@@ -1753,73 +1828,11 @@ class PostProcessorWorker:
             effective_unwanted_keywords_for_folder_naming = self.unwanted_keywords.copy()
             is_full_creator_download_no_char_filter = not self.target_post_id_from_initial_url and not current_character_filters
             
-            if (self.show_external_links or self.extract_links_only):
-                unique_links_data = {}
-                links_emitted_count = 0
-
-                embed_data = post_data.get('embed')
-                if isinstance(embed_data, dict) and embed_data.get('url'):
-                    embed_url = embed_data['url']
-                    embed_subject = embed_data.get('subject', embed_url)
-                    unique_links_data[embed_url] = embed_subject
-
-                if post_content_html:
-                    try:
-                        for match in link_pattern.finditer(post_content_html):
-                            link_url = html.unescape(match.group(1).strip())
-                            if not any(ext in link_url.lower() for ext in ['.css', '.js', '.ico', '.xml', '.svg']) and not link_url.startswith('javascript:'):
-                                clean_link_text = html.unescape(re.sub(r'<.*?>', '', match.group(2))).strip()
-                                unique_links_data[link_url] = clean_link_text if clean_link_text else "[Link]"
-
-                        plain_text_content = strip_html_tags(post_content_html)
-                        plain_text_url_pattern = re.compile(r"""\b(https?://[^\s"'<>\[\]\{\}\|\^\\^~\[\]`]+)""", re.IGNORECASE)
-                        for match in plain_text_url_pattern.finditer(plain_text_content):
-                            link_url = html.unescape(match.group(1).strip())
-                            if link_url not in unique_links_data:
-                                unique_links_data[link_url] = "[Plain Text Link]"
-
-                        scraped_platforms = {'kemono', 'coomer', 'patreon'}
-                        for link_url, link_text in unique_links_data.items():
-                            platform = get_link_platform(link_url)
-                            decryption_key_found = ""
-                            if platform == 'mega':
-                                mega_key_pattern = re.compile(r'\b([a-zA-Z0-9_-]{43}|[a-zA-Z0-9_-]{22})\b')
-                                parsed_mega_url = urlparse(link_url)
-                                if parsed_mega_url.fragment:
-                                    potential_key_from_fragment = parsed_mega_url.fragment.split('!')[-1]
-                                    if mega_key_pattern.fullmatch(potential_key_from_fragment):
-                                        decryption_key_found = potential_key_from_fragment
-                                if not decryption_key_found and link_text:
-                                    key_match_in_text = mega_key_pattern.search(link_text)
-                                    if key_match_in_text:
-                                        decryption_key_found = key_match_in_text.group(1)
-                                if not decryption_key_found and self.extract_links_only and post_content_html:
-                                    key_match_in_content = mega_key_pattern.search(strip_html_tags(post_content_html))
-                                    if key_match_in_content:
-                                        decryption_key_found = key_match_in_content.group(1)
-                            
-                            final_link_url_to_emit = link_url
-                            if platform == 'mega' and decryption_key_found:
-                                parsed_url = urlparse(link_url)
-                                if decryption_key_found not in (parsed_url.fragment or ''):
-                                    base_url = link_url.split('#')[0]
-                                    final_link_url_to_emit = f"{base_url}#{decryption_key_found}"
-                                    self.logger(f"   ℹ️ Combined Mega link and key: {final_link_url_to_emit}")
-
-                            if platform not in scraped_platforms:
-                                self._emit_signal('external_link', post_title, link_text, final_link_url_to_emit, platform, "")
-                                links_emitted_count += 1
-                        if links_emitted_count > 0: self.logger(f"   🔗 Found {links_emitted_count} potential external link(s) in post content.")
-                    except Exception as e:
-                        self.logger(f"⚠️ Error parsing post content for links: {e}\n{traceback.format_exc(limit=2)}")
-                elif self.extract_links_only and not unique_links_data:
-                     self.logger(f"   ℹ️ Post {post_id} contains no text content to scan for links.")
-            
             if is_full_creator_download_no_char_filter and self.creator_download_folder_ignore_words:
                 effective_unwanted_keywords_for_folder_naming.update(self.creator_download_folder_ignore_words)
 
             if not self.extract_links_only:
-                self.logger(f"\n--- Processing {log_prefix} {post_id} ('{post_title[:50]}...') (Thread: {threading.current_thread().name}) ---")
+                self.logger(f"\n--- Processing {log_prefix} {post_id} ('{post_title[:300]}...') (Thread: {threading.current_thread().name}) ---")
 
             if self.download_revisions and self.service not in ['discord']:
                 self.logger(f"   Checking revisions for post {post_id}...")
@@ -2032,13 +2045,13 @@ class PostProcessorWorker:
 
             if current_character_filters:
                 if self.char_filter_scope == CHAR_SCOPE_TITLE and not post_is_candidate_by_title_char_match:
-                    self.logger(f"   -> Skip Post (Scope: Title - No Char Match): Title '{post_title[:50]}' does not match character filters.")
+                    self.logger(f"   -> Skip Post (Scope: Title - No Char Match): Title '{post_title[:300]}' does not match character filters.")
                     self._emit_signal('missed_character_post', post_title, "No title match for character filter")
                     result_tuple = (0, num_potential_files_in_post, [], [], [], None, None)
                     self._emit_signal('worker_finished', result_tuple)
                     return result_tuple
                 if self.char_filter_scope == CHAR_SCOPE_COMMENTS and not post_is_candidate_by_file_char_match_in_comment_scope and not post_is_candidate_by_comment_char_match:
-                    self.logger(f"   -> Skip Post (Scope: Comments - No Char Match in Comments): Post ID '{post_id}', Title '{post_title[:50]}...'")
+                    self.logger(f"   -> Skip Post (Scope: Comments - No Char Match in Comments): Post ID '{post_id}', Title '{post_title[:300]}...'")
                     if self.emitter and hasattr(self.emitter, 'missed_character_post_signal'):
                         self._emit_signal('missed_character_post', post_title, "No character match in files or comments (Comments scope)")
                     result_tuple = (0, num_potential_files_in_post, [], [], [], None, None)
@@ -2052,13 +2065,13 @@ class PostProcessorWorker:
                 if self.skip_words_list and (self.skip_words_scope == SKIP_SCOPE_POSTS or self.skip_words_scope == SKIP_SCOPE_BOTH):
                     for skip_word in self.skip_words_list:
                         if skip_word.lower() in post_title_lower:
-                            self.logger(f"   -> Skip Post (Keyword in Title '{skip_word}'): '{post_title[:50]}...'.")
+                            self.logger(f"   -> Skip Post (Keyword in Title '{skip_word}'): '{post_title[:300]}...'.")
                             result_tuple = (0, num_potential_files_in_post, [], [], [], None, None)
                             self._emit_signal('worker_finished', result_tuple)
                             return result_tuple
 
                 if current_character_filters and not post_is_candidate_by_title_char_match and not post_is_candidate_by_comment_char_match and not post_is_candidate_by_file_char_match_in_comment_scope:
-                    self.logger(f"   -> Skip Post (No character match for text extraction): '{post_title[:50]}...'.")
+                    self.logger(f"   -> Skip Post (No character match for text extraction): '{post_title[:300]}...'.")
                     result_tuple = (0, num_potential_files_in_post, [], [], [], None, None)
                     self._emit_signal('worker_finished', result_tuple)
                     return result_tuple
@@ -2257,7 +2270,7 @@ class PostProcessorWorker:
 
 
             if not self.extract_links_only and self.manga_mode_active and current_character_filters and (self.char_filter_scope == CHAR_SCOPE_TITLE or self.char_filter_scope == CHAR_SCOPE_BOTH) and not post_is_candidate_by_title_char_match:
-                 self.logger(f"   -> Skip Post (Renaming Mode with Title/Both Scope - No Title Char Match): Title '{post_title[:50]}' doesn't match filters.")
+                 self.logger(f"   -> Skip Post (Renaming Mode with Title/Both Scope - No Title Char Match): Title '{post_title[:300]}' doesn't match filters.")
                  self._emit_signal('missed_character_post', post_title, "Renaming Mode: No title match for character filter (Title/Both scope)")
                  result_tuple = (0, num_potential_files_in_post, [], [], [], None, None)
                  self._emit_signal('worker_finished', result_tuple)
@@ -2373,7 +2386,7 @@ class PostProcessorWorker:
                 post_title_lower = post_title.lower()
                 for skip_word in self.skip_words_list:
                     if skip_word.lower() in post_title_lower:
-                        self.logger(f"   -> Skip Post (Keyword in Title '{skip_word}'): '{post_title[:50]}...'. Scope: {self.skip_words_scope}")
+                        self.logger(f"   -> Skip Post (Keyword in Title '{skip_word}'): '{post_title[:300]}...'. Scope: {self.skip_words_scope}")
                         history_data_for_skipped_post = {
                             'post_id': post_id, 'service': self.service, 'user_id': self.user_id, 'post_title': post_title,
                             'top_file_name': "N/A (Post Skipped)", 'num_files': num_potential_files_in_post,
@@ -2397,9 +2410,17 @@ class PostProcessorWorker:
                         return result_tuple
 
             created_post_subfolder_path = None
-            if not self.extract_links_only and not self.export_all_links_mode and should_create_post_subfolder:
-                cleaned_post_title_for_sub = robust_clean_name(post_title)
-                max_folder_len = 100 
+            final_post_subfolder_name = None
+            
+            if should_create_post_subfolder:
+                modified_base_name = post_title
+                if self.remove_from_filename_words_list:
+                    for word_to_remove in self.remove_from_filename_words_list:
+                        if not word_to_remove: continue
+                        pattern = re.compile(re.escape(word_to_remove), re.IGNORECASE)
+                        modified_base_name = pattern.sub("", modified_base_name)
+                cleaned_post_title_for_sub = clean_folder_name(modified_base_name)
+                max_folder_len = 500 
                 if len(cleaned_post_title_for_sub) > max_folder_len:
                     cleaned_post_title_for_sub = cleaned_post_title_for_sub[:max_folder_len].strip()
                 post_id_for_fallback = self.post.get('id', 'unknown_id')
@@ -2435,17 +2456,14 @@ class PostProcessorWorker:
 
                 base_path_for_post_subfolder = determined_post_save_path_for_history
                 suffix_counter = 0
-                final_post_subfolder_name = ""
-                suffix_counter = 0
                 folder_creation_successful = False
-                final_post_subfolder_name = ""
                 post_id_for_folder = str(self.post.get('id', 'unknown_id'))
 
                 while not folder_creation_successful:
                     if suffix_counter == 0:
                         name_candidate = original_cleaned_post_title_for_sub
                     else:
-                        name_candidate = f"{original_cleaned_post_title_for_sub}_{suffix_counter}"
+                        name_candidate = f"{original_cleaned_post_title_for_sub} #{suffix_counter}"
                     
                     potential_post_subfolder_path = os.path.join(base_path_for_post_subfolder, name_candidate)
                     id_file_path = os.path.join(potential_post_subfolder_path, f".postid_{post_id_for_folder}")
@@ -2480,6 +2498,70 @@ class PostProcessorWorker:
                                 break
                 determined_post_save_path_for_history = os.path.join(base_path_for_post_subfolder, final_post_subfolder_name)
 
+            if (self.show_external_links or self.extract_links_only):
+                unique_links_data = {}
+                links_emitted_count = 0
+
+                embed_data = post_data.get('embed')
+                if isinstance(embed_data, dict) and embed_data.get('url'):
+                    embed_url = embed_data['url']
+                    embed_subject = embed_data.get('subject', embed_url)
+                    unique_links_data[embed_url] = embed_subject
+
+                if post_content_html:
+                    try:
+                        for match in link_pattern.finditer(post_content_html):
+                            link_url = html.unescape(match.group(1).strip())
+                            if not any(ext in link_url.lower() for ext in ['.css', '.js', '.ico', '.xml', '.svg']) and not link_url.startswith('javascript:'):
+                                clean_link_text = html.unescape(re.sub(r'<.*?>', '', match.group(2))).strip()
+                                unique_links_data[link_url] = clean_link_text if clean_link_text else "[Link]"
+
+                        plain_text_content = strip_html_tags(post_content_html)
+                        plain_text_url_pattern = re.compile(r"""\b(https?://[^\s"'<>\[\]\{\}\|\^\\^~\[\]`]+)""", re.IGNORECASE)
+                        for match in plain_text_url_pattern.finditer(plain_text_content):
+                            link_url = html.unescape(match.group(1).strip())
+                            if link_url not in unique_links_data:
+                                unique_links_data[link_url] = "[Plain Text Link]"
+
+                        scraped_platforms = {'kemono', 'coomer', 'patreon'}
+                        for link_url, link_text in unique_links_data.items():
+                            platform = get_link_platform(link_url)
+                            decryption_key_found = ""
+                            if platform == 'mega':
+                                mega_key_pattern = re.compile(r'\b([a-zA-Z0-9_-]{43}|[a-zA-Z0-9_-]{22})\b')
+                                parsed_mega_url = urlparse(link_url)
+                                if parsed_mega_url.fragment:
+                                    potential_key_from_fragment = parsed_mega_url.fragment.split('!')[-1]
+                                    if mega_key_pattern.fullmatch(potential_key_from_fragment):
+                                        decryption_key_found = potential_key_from_fragment
+                                if not decryption_key_found and link_text:
+                                    key_match_in_text = mega_key_pattern.search(link_text)
+                                    if key_match_in_text:
+                                        decryption_key_found = key_match_in_text.group(1)
+                                if not decryption_key_found and self.extract_links_only and post_content_html:
+                                    key_match_in_content = mega_key_pattern.search(strip_html_tags(post_content_html))
+                                    if key_match_in_content:
+                                        decryption_key_found = key_match_in_content.group(1)
+                            
+                            final_link_url_to_emit = link_url
+                            if platform == 'mega' and decryption_key_found:
+                                parsed_url = urlparse(link_url)
+                                if decryption_key_found not in (parsed_url.fragment or ''):
+                                    base_url = link_url.split('#')[0]
+                                    final_link_url_to_emit = f"{base_url}#{decryption_key_found}"
+                                    self.logger(f"   ℹ️ Combined Mega link and key: {final_link_url_to_emit}")
+
+                            if platform not in scraped_platforms:
+                                post_date = self.post.get('published') or self.post.get('added') or ""
+                                self._emit_signal(
+                                    'external_link', final_post_subfolder_name or post_title, link_text, final_link_url_to_emit, platform, "", post_date)
+                                links_emitted_count += 1
+                        if links_emitted_count > 0: self.logger(f"   🔗 Found {links_emitted_count} potential external link(s) in post content.")
+                    except Exception as e:
+                        self.logger(f"⚠️ Error parsing post content for links: {e}\n{traceback.format_exc(limit=2)}")
+                elif self.extract_links_only and not unique_links_data:
+                     self.logger(f"   ℹ️ Post {post_id} contains no text content to scan for links.")
+            
             if self.extract_links_only:
                 self.logger(f"   Extract Links Only mode: Finished processing post {post_id} for links.")
                 result_tuple = (0, 0, [], [], [], None, None)
@@ -2518,8 +2600,8 @@ class PostProcessorWorker:
                     self.logger(f"   ⚠️ Skipping main file for post {post_id}: Missing name (Path: {file_path})")
 
             for idx, att_info in enumerate(post_attachments):
-                if isinstance(att_info, dict) and att_info.get('path'):
-                    att_path = att_info['path'].lstrip('/')
+                if isinstance(att_info, dict) and (att_info.get('path') or att_info.get('temp_url')):
+                    att_path = (att_info.get('path') or '').lstrip('/')
                     original_api_att_name = att_info.get('name') or os.path.basename(att_path)
                     if original_api_att_name:
                         final_url = att_info.get('url') or att_info.get('temp_url')
@@ -2562,10 +2644,11 @@ class PostProcessorWorker:
                 for f_info in all_files_from_post_api:
                     url = f_info.get('url', '')
                     name = f_info.get('_original_name_for_log') or f_info.get('name', '')
+                    post_date = format_custom_date(self.post.get('published') or "", self.manga_custom_date_format)
                     if url:
-                        link_entries.append({'url': url, 'filename': name})
+                        link_entries.append({'url': url, 'filename': name, 'date': post_date})
                 if link_entries:
-                    self._emit_signal('collected_file_links', post_id, post_title, link_entries)
+                    self._emit_signal('collected_file_links', post_id, final_post_subfolder_name or post_title, link_entries)
                 result_tuple = (0, len(link_entries), [], [], [], None, None)
                 self._emit_signal('worker_finished', result_tuple)
                 return result_tuple
@@ -2931,6 +3014,9 @@ class PostProcessorWorker:
                         dl_count, skip_count, actual_filename_saved, original_kept_flag, status, details_for_dialog_or_retry = future.result()
                         total_downloaded_this_post += dl_count
                         total_skipped_this_post += skip_count
+                        if details_for_dialog_or_retry:
+                            details_for_dialog_or_retry['post_subfolder'] = final_post_subfolder_name
+                            details_for_dialog_or_retry['post_url'] = post_page_url
                         if original_kept_flag and dl_count > 0 and actual_filename_saved:
                             kept_original_filenames_for_log.append(actual_filename_saved)
                         if status == FILE_DOWNLOAD_STATUS_SKIPPED:
@@ -3017,6 +3103,10 @@ class PostProcessorWorker:
                     )
                     if comb_doc_path:
                         total_downloaded_this_post += 1
+                        
+                if total_downloaded_this_post > 0:
+                    write_metadata(download_directory, post_url)
+                    
                 self.logger(f"   Post {post_id} Summary: Downloaded={total_downloaded_this_post}, Skipped Files={total_skipped_this_post}")
 
             if created_post_subfolder_path:
@@ -3066,7 +3156,7 @@ class DownloadThread(QThread):
     add_character_prompt_signal = Signal(str)
     file_download_status_signal = Signal(bool)
     finished_signal = Signal(int, int, bool, list)
-    external_link_signal = Signal(str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str)
     file_successfully_downloaded_signal = Signal(dict)
     file_progress_signal = Signal(str, object)
     retryable_file_failed_signal = Signal(list)
@@ -3081,7 +3171,7 @@ class DownloadThread(QThread):
                  cancellation_event,
                  pause_event, filter_character_list=None, dynamic_character_filter_holder=None,
                  filter_mode='all', skip_zip=True,
-                 use_subfolders=True, use_post_subfolders=False, custom_folder_name=None, compress_images=False,
+                 use_subfolders=True, use_post_subfolders=True, custom_folder_name=None, compress_images=False,
                  download_thumbnails=False, service=None, user_id=None,
                  downloaded_files=None, downloaded_file_hashes=None, downloaded_files_lock=None, downloaded_file_hashes_lock=None,
                  skip_words_list=None,
@@ -3095,7 +3185,7 @@ class DownloadThread(QThread):
                  manga_mode_active=False,
                  unwanted_keywords=None,
                  manga_filename_style='post_title',
-                 char_filter_scope='files',
+                 char_filter_scope='both',
                  remove_from_filename_words_list=None,
                  manga_date_prefix='',
                  allow_multipart_download=True,
@@ -3110,7 +3200,7 @@ class DownloadThread(QThread):
                  scan_content_for_images=False,
                  creator_download_folder_ignore_words=None,
                  use_date_prefix_for_subfolder=False,
-                 date_prefix_format="YYYY-MM-DD", 
+                 date_prefix_format="[YYYY-MM-DD]", 
                  keep_in_post_duplicates=False,
                  keep_duplicates_mode='hash',
                  keep_duplicates_limit=0,

@@ -82,6 +82,8 @@ from .classes.drive_downloader_thread import DriveDownloadThread
 from .classes.external_link_downloader_thread import ExternalLinkDownloadThread
 from .classes.downloader_factory import create_downloader_thread
 from .classes.kemono_discord_downloader_thread import KemonoDiscordDownloadThread
+from pathlib import Path
+
 _ff_ver = (datetime.date.today().toordinal() - 735506) // 28
 USERAGENT_FIREFOX = (f"Mozilla/5.0 (Windows NT 10.0; Win64; x64; "
                      f"rv:{_ff_ver}.0) Gecko/20100101 Firefox/{_ff_ver}.0")
@@ -105,7 +107,7 @@ class PostProcessorSignals(QObject):
     """A collection of signals for the DownloaderApp to communicate with itself across threads."""
     progress_signal = Signal(str)
     file_download_status_signal = Signal(bool)
-    external_link_signal = Signal(str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str)
     file_progress_signal = Signal(str, object)
     file_successfully_downloaded_signal = Signal(dict)
     missed_character_post_signal = Signal(str, str)
@@ -124,7 +126,7 @@ class DownloaderApp (QWidget ):
     file_successfully_downloaded_signal =Signal (dict )
     post_processed_for_history_signal =Signal (dict )
     finished_signal =Signal (int ,int ,bool ,list )
-    external_link_signal =Signal (str ,str ,str ,str ,str )
+    external_link_signal = Signal(str, str, str, str, str, str)
     file_progress_signal =Signal (str ,object )
     fetch_only_complete_signal = Signal(list)
     batch_update_check_complete_signal = Signal(list)
@@ -300,7 +302,7 @@ class DownloaderApp (QWidget ):
         self.allow_multipart_download_setting = False
         self.multipart_scope = 'both'
         self.multipart_parts_count = 4     
-        self.multipart_min_size_mb = 100 
+        self.multipart_min_size_mb = 50 
         self.use_cookie_setting = False
         self.scan_content_images_setting = self.settings.value(SCAN_CONTENT_IMAGES_KEY, False, type=bool)
         self.cookie_text_setting = ""
@@ -320,7 +322,7 @@ class DownloaderApp (QWidget ):
         self.last_effective_download_dir = None
         self.save_creator_json_enabled_this_session = True 
         self.create_postid_files = self.settings.value(CREATE_POSTID_KEY, True, type=bool)
-        self.date_prefix_format = self.settings.value(DATE_PREFIX_FORMAT_KEY, "YYYY-MM-DD {post}", type=str)
+        self.date_prefix_format = self.settings.value(DATE_PREFIX_FORMAT_KEY, "[YYYY-MM-DD] {post}", type=str)
         self.is_single_post_session = False 
         self.discord_download_scope = 'files' 
         self.is_fetching_only = False
@@ -513,8 +515,8 @@ class DownloaderApp (QWidget ):
                 if resolved and not str(resolved).isdigit():
                     cached_name = resolved
             
-            creator_folder_name = cached_name if cached_name else str(user_id)
-            name_hint = cached_name if cached_name else (str(post_id) if post_id else str(user_id))
+            creator_folder_name = cached_name if cached_name else settings['output_dir'].split('/')[-1]
+            name_hint = cached_name if cached_name else settings['output_dir'].split('/')[-1]
             
             if getattr(self, 'folder_scope', FOLDER_SCOPE_TARGET) == FOLDER_SCOPE_CREATOR:
                 settings['output_dir'] = get_creator_specific_path(settings['output_dir'], creator_folder_name)
@@ -534,14 +536,12 @@ class DownloaderApp (QWidget ):
         Generates a unique filename and safely writes a job settings dictionary 
         to the disk inside the 'appdata/jobs' folder.
         """
-        timestamp = int(time.time())
-        unique_id = uuid.uuid4().hex[:6]
         
         safe_name = "".join(c for c in name_hint if c.isalnum() or c in (' ', '_', '-')).strip()
         if not safe_name: 
             safe_name = "job"
         
-        filename = f"job_{timestamp}_{safe_name}_{unique_id}.json"
+        filename = f"{safe_name}.json"
         filepath = os.path.join(self.jobs_dir, filename)
 
         try:
@@ -562,7 +562,7 @@ class DownloaderApp (QWidget ):
         Triggered by the 'Execute Queue' button. 
         Locks the UI, scans the jobs folder for pending JSON files, and kicks off the processing loop.
         """
-        job_files = sorted(glob.glob(os.path.join(self.jobs_dir, "job_*.json")))
+        job_files = sorted(glob.glob(os.path.join(self.jobs_dir, "*.json")))
         
         if not job_files:
             QMessageBox.information(self, "Queue Empty", "No job files found in appdata/jobs.")
@@ -593,7 +593,7 @@ class DownloaderApp (QWidget ):
             self._update_button_states_and_connections()
             return
 
-        job_files = sorted(glob.glob(os.path.join(self.jobs_dir, "job_*.json")))
+        job_files = sorted(glob.glob(os.path.join(self.jobs_dir, "*.json")))
         
         if not job_files:
             self.is_running_job_queue = False
@@ -999,7 +999,7 @@ class DownloaderApp (QWidget ):
         return default_text 
 
     def _load_saved_download_location (self ):
-        saved_location =self .settings .value (DOWNLOAD_LOCATION_KEY ,"",type =str )
+        saved_location ="G:\\"
         if saved_location and os .path .isdir (saved_location ):
             if hasattr (self ,'dir_input')and self .dir_input :
                 self .dir_input .setText (saved_location )
@@ -2711,7 +2711,7 @@ class DownloaderApp (QWidget ):
                 self .download_extracted_links_button .setEnabled (False )
                 return 
 
-            supported_platforms_for_button ={'mega','google drive','dropbox'}
+            supported_platforms_for_button ={'mega','google drive','dropbox', 'mediafire'}
             has_supported_links =any (
                 link_info [3 ].lower ()in supported_platforms_for_button for link_info in self .extracted_links_cache
                 for link_info in self.extracted_links_cache 
@@ -2725,7 +2725,7 @@ class DownloaderApp (QWidget ):
             self .log_signal .emit ("ℹ️ Download extracted links button clicked, but not in 'Only Links' mode.")
             return 
 
-        supported_platforms ={'mega','google drive','dropbox'}
+        supported_platforms ={'mega','google drive','dropbox', 'mediafire'}
         links_to_show_in_dialog =[]
         for link_data_tuple in self .extracted_links_cache :
             platform =link_data_tuple [3 ].lower ()
@@ -3164,12 +3164,13 @@ class DownloaderApp (QWidget ):
         print(f"  ==> Returning: {result}")
         return result
 
-    def handle_external_link_signal (self ,post_title ,link_text ,link_url ,platform ,decryption_key ):
+    def handle_external_link_signal (self, post_title, link_text, link_url, platform, decryption_key, date=""):
         """
         Catches external links (Mega, Google Drive, etc.) found inside post descriptions 
         by the background worker and adds them to the processing queue.
         """
-        link_data =(post_title ,link_text ,link_url ,platform ,decryption_key )
+        link_data = (post_title, link_text, link_url, platform, decryption_key)
+        cache_item = (*link_data, date)
         self .external_link_queue .append (link_data )
         if self .radio_only_links and self .radio_only_links .isChecked ():
             self .extracted_links_cache .append (link_data )
@@ -3184,8 +3185,8 @@ class DownloaderApp (QWidget ):
                 QTimer .singleShot (0 ,self ._try_process_next_external_link )
             return 
 
-        if link_data not in self .extracted_links_cache :
-            self .extracted_links_cache .append (link_data )
+        if cache_item not in self.extracted_links_cache:
+            self.extracted_links_cache.append(cache_item)
             
         if not self._is_processing_external_link_queue:
             QTimer.singleShot(0, self._try_process_next_external_link)
@@ -3556,7 +3557,7 @@ class DownloaderApp (QWidget ):
         self._current_link_post_title = None
 
         filtered_link_queue = deque()
-        for post_title ,link_text ,link_url ,platform ,decryption_key in self .extracted_links_cache :
+        for post_title, link_text, link_url, platform, decryption_key, _date in self.extracted_links_cache:
             
             matches_search =(not search_term or
             (post_title and search_term in post_title.lower()) or
@@ -6294,7 +6295,7 @@ class DownloaderApp (QWidget ):
             'manga_date_prefix': '',
             'scan_content_for_images': False,
             'use_date_prefix_for_subfolder': False,
-            'date_prefix_format': "YYYY-MM-DD {post}",
+            'date_prefix_format': "[YYYY-MM-DD] {post}",
             'keep_in_post_duplicates': False,
             'keep_duplicates_mode': DUPLICATE_HANDLING_HASH,
             'keep_duplicates_limit': 0,
@@ -7100,10 +7101,11 @@ class DownloaderApp (QWidget ):
         self .custom_folder_input .clear ();self .character_input .clear ();
         self .skip_words_input .clear ();self .start_page_input .clear ();self .end_page_input .clear ();self .new_char_input .clear ();
         if hasattr (self ,'remove_from_filename_input'):self .remove_from_filename_input .clear ()
-        self .character_search_input .clear ();self .thread_count_input .setText ("2");self .radio_all .setChecked (True );
-        self .skip_zip_checkbox .setChecked (True );self .download_thumbnails_checkbox .setChecked (False );
+        self .character_search_input .clear ();self .thread_count_input .setText ("4");self .radio_archives .setChecked (True );
+        self .skip_zip_checkbox .setChecked (False );self .download_thumbnails_checkbox .setChecked (False );
         self .compress_images_checkbox .setChecked (False );self .use_subfolders_checkbox .setChecked (False );
-        self.use_subfolder_per_post_checkbox .setChecked (True );self .use_multithreading_checkbox .setChecked (True );
+        self.use_subfolder_per_post_checkbox .setChecked (True );self .use_multithreading_checkbox .setChecked (False );
+        self.date_prefix_checkbox.setChecked(True)
         if self .favorite_mode_checkbox :self .favorite_mode_checkbox .setChecked (False )
         if hasattr (self ,'scan_content_images_checkbox'):self .scan_content_images_checkbox .setChecked (False )
         self .external_links_checkbox .setChecked (False )
@@ -7140,6 +7142,8 @@ class DownloaderApp (QWidget ):
             self .link_input .setText (preserve_url )
         if preserve_dir is not None :
             self .dir_input .setText (preserve_dir )
+        else:
+            self .dir_input .setText ('G:\\' )
         self .external_link_queue .clear ();self .extracted_links_cache =[]
         self ._is_processing_external_link_queue =False ;self ._current_link_post_title =None 
         if self .pause_event :self .pause_event .clear ()
@@ -7342,7 +7346,9 @@ class DownloaderApp (QWidget ):
                 return  
 
             if getattr(self, 'is_running_job_queue', False) and getattr(self, 'current_job_file', None):
-                self.log_signal.emit(f"✅ Job finished. Deleting job file: {os.path.basename(self.current_job_file)}")
+                completed_job_file = self.current_job_file
+                completed_job_filename = os.path.basename(completed_job_file)
+                self.log_signal.emit(f"✅ Job finished. Moving job file to Completed Directory: {completed_job_filename}")
                 
                 if self.retryable_failed_files_info:
                     self.log_signal.emit(f"⚠️ Job had {len(self.retryable_failed_files_info)} incomplete files. Adding to cumulative error report.")
@@ -7357,10 +7363,13 @@ class DownloaderApp (QWidget ):
                 self._cleanup_temp_files()
 
                 try:
-                    if os.path.exists(self.current_job_file):
-                        os.remove(self.current_job_file)
+                    if completed_job_file and os.path.exists(completed_job_file):
+                        completed_job_dir = Path(self.jobs_dir) / "Completed"
+                        completed_job_dir.mkdir(exist_ok=True)
+                        
+                        Path(completed_job_file).rename(completed_job_dir / completed_job_filename)
                 except Exception as e:
-                    self.log_signal.emit(f"⚠️ Failed to delete finished job file: {e}")
+                    self.log_signal.emit(f"⚠️ Failed to move finished job file: {e}")
 
                 self.current_job_file = None
                 self.is_finishing = False 
@@ -8223,6 +8232,7 @@ class DownloaderApp (QWidget ):
                 'post_title': post_title,
                 'url': entry.get('url', ''),
                 'filename': entry.get('filename', ''),
+                'date': entry.get('date', ''),
             })
 
     def _finish_export_all_links(self):
@@ -8242,8 +8252,10 @@ class DownloaderApp (QWidget ):
                 filename = entry.get('filename', '')
                 post_title = entry.get('post_title', '')
                 post_id = entry.get('post_id', '')
+                date = entry.get('date', ''),
                 if url:
-                    lines.append(f"{url} [Post: '{post_title}' (ID: {post_id}), File: '{filename}']")
+                    lines.append(f"{url} [Date: '{date}' Post: '{post_title}' (ID: {post_id}), File: '{filename}']")
+
 
             if not lines:
                 # Specialized threads (rule34, etc.) handle their own export file (all_file_links.txt)

@@ -330,6 +330,12 @@ class ErrorFilesDialog(QDialog):
                     filename_to_display = error_item.get('forced_filename_override') or file_info.get('name', 'Unknown Filename')
                     
                     details_string = f" [Post: '{post_title}' (ID: {post_id}), File: '{filename_to_display}']"
+                    subfolder = error_item.get('post_subfolder')
+                    post_page_url = error_item.get('post_page_url')
+                    
+                    if subfolder and post_page_url:
+                        details_string += f"\nURL: '{post_page_url}' Subfolder: '{subfolder}']"
+                    
                     lines_to_export.append(f"{url}{details_string}")
                 else:
                     lines_to_export.append(url)

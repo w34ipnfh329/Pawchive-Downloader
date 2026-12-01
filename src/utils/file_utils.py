@@ -9,6 +9,11 @@ from ..config.constants import (
 
 KNOWN_NAMES = []
 
+CONJUNCTIONS = ["&", "+"]
+CONJUNCTIONS_EXPANDED = ["·", "—", "~", "＊", "-"]
+LEFT_BRACKETS = ["(", "[", "{", "【"]
+RIGHT_BRACKETS = [")", "]", "}", "】"]
+COMMON_TERMS = [""]
 
 def get_app_base_path():
     """
@@ -46,20 +51,41 @@ def clean_folder_name(name):
     if not isinstance(name, str):
         name = str(name)
     
-    cleaned = re.sub(r'[<>:"/\\|?*]', '', name)
-    cleaned = cleaned.strip()
+    cleaned = re.sub(r'[\x00-\x1f]' , ' ', name)
+    cleaned = (cleaned.replace("<", "【")
+                        .replace(">", "】")
+                        .replace(":", "·")
+                        .replace("\"", "'")
+                        .replace("//", "—")
+                        .replace("/", "—")
+                        .replace("\\\\", "~")
+                        .replace("\\", "~")
+                        .replace("|", " ｜ ")
+                        .replace("?", "？")
+                        .replace(" ？", "？")
+                        .replace("*", "＊"))
     
+    for char in CONJUNCTIONS:
+        cleaned = cleaned.replace(char, f" {char} ")
+        
+    for char in CONJUNCTIONS_EXPANDED:
+        cleaned = (cleaned.replace( f" {char}", f" {char} ")
+                            .replace( f"{char} ", f" {char} "))
+        
+    for char in LEFT_BRACKETS:
+        cleaned = (cleaned.replace(f"{char} ", char)
+                            .replace(char, f" {char}"))
+        
+    for char in RIGHT_BRACKETS:
+        cleaned = (cleaned.replace(f" {char}", char)
+                            .replace(char, f"{char} "))
+        
+    # Replace multiple spaces with a single space
     cleaned = re.sub(r'\s+', ' ', cleaned)
-
+    cleaned = cleaned.strip(' .')
+    
     if not cleaned:
         return "untitled_folder"
-
-    if len(cleaned) > MAX_FILENAME_COMPONENT_LENGTH:
-        cleaned = cleaned[:MAX_FILENAME_COMPONENT_LENGTH]
-
-    cleaned = cleaned.rstrip('. ')
-
-    return cleaned if cleaned else "untitled_folder"
 
 
 def clean_filename(name):
@@ -69,7 +95,7 @@ def clean_filename(name):
     if not isinstance(name, str):
         name = str(name)
         
-    cleaned = re.sub(r'[<>:"/\\|?*]', '_', name)
+    cleaned = re.sub(r'[<>:"/\\|?*]', ' ', name)
     cleaned = cleaned.strip()
     
     if not cleaned:

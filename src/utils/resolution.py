@@ -442,7 +442,7 @@ def setup_ui(main_app):
         "Combined Download: Create PDF while downloading files.\n"
         "Right-click or double-click to configure More Options."
     )
-    main_app.radio_all.setChecked(True)
+    main_app.radio_only_archives.setChecked(True)
 
     for btn in [
         main_app.radio_all, main_app.radio_images, main_app.radio_videos,
@@ -460,7 +460,7 @@ def setup_ui(main_app):
     quick_h.setSpacing(int(12 * scale))
     main_app.skip_zip_checkbox = QCheckBox("Skip Archives")
     main_app.skip_zip_checkbox.setToolTip("Skip Common Archives (Eg.. Zip, Rar, 7z)")
-    main_app.skip_zip_checkbox.setChecked(True)
+    main_app.skip_zip_checkbox.setChecked(False)
     quick_h.addWidget(main_app.skip_zip_checkbox)
     main_app.download_thumbnails_checkbox = QCheckBox("Download thumbnails only")
     quick_h.addWidget(main_app.download_thumbnails_checkbox)
@@ -506,6 +506,7 @@ def setup_ui(main_app):
     main_app.advanced_row1_layout.addWidget(main_app.use_subfolder_per_post_checkbox)
 
     main_app.date_prefix_checkbox = QCheckBox("Date Prefix")
+    main_app.date_prefix_checkbox.setChecked(True)
     main_app.date_prefix_checkbox.setToolTip(
         "When 'Subfolder per Post' is active, prefix the folder name with the post's upload date."
     )
@@ -546,7 +547,7 @@ def setup_ui(main_app):
     misc_h = QHBoxLayout()
     misc_h.setSpacing(int(10 * scale))
     main_app.use_multithreading_checkbox = QCheckBox("Use multithreading")
-    main_app.use_multithreading_checkbox.setChecked(True)
+    main_app.use_multithreading_checkbox.setChecked(False)
     misc_h.addWidget(main_app.use_multithreading_checkbox)
     main_app.thread_count_label = QLabel("Threads:")
     main_app.thread_count_label.setStyleSheet("font-weight: normal; color: #B0B0B0;")

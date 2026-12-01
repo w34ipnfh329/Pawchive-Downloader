@@ -26,6 +26,7 @@ def create_downloader_thread(main_app, api_url, service, id1, id2, effective_out
         platform = 'dropbox'
     elif 'gofile.io' in api_url:
         platform = 'gofile'
+    elif 'mediafire.com' in api_url: platform = 'mediafire'
     if platform:
         use_post_subfolder = main_app.use_subfolder_per_post_checkbox.isChecked()
         return DriveDownloadThread(
