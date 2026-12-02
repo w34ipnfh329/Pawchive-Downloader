@@ -53,11 +53,6 @@ class ExternalLinkDownloadThread(QThread):
             final_download_path = os.path.join(self.download_base_path, subfolder_name)
             os.makedirs(final_download_path, exist_ok=True)
             id_file_path = os.path.join(final_download_path, f".postid_{post_id}")
-            
-            if os.path.exists(id_file_path):
-                self.progress_signal.emit(f"⚠️ Link already downloaded {full_url}")
-                self.file_complete_signal.emit(full_url, False)
-                continue
 
             try:
                 if platform == 'mega':
@@ -104,8 +99,9 @@ class ExternalLinkDownloadThread(QThread):
                     self.file_complete_signal.emit(full_url, False)
                     continue
                 
-                with open(id_file_path, 'w') as f:
-                    f.write(post_id)
+                if not os.path.exists(id_file_path):
+                    with open(id_file_path, 'w') as f:
+                        f.write(post_id)
 
                 write_metadata(final_download_path, post_url, post_id, self.parent_logger_func)
                 self.file_complete_signal.emit(full_url, True)

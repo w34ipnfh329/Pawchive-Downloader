@@ -96,9 +96,10 @@ class ExportLinksDialog(QDialog):
             ('{link_text}', 'Link text description', 'kemono'), 
             ('{key}', 'Extracted file/folder key (Mega, GDrive, GoFile)', 'both'),
             ('{thread_title}', 'SimpCity Thread Title', 'simpcity'), 
-            ('{post_id}', 'SimpCity Post ID', 'simpcity'), 
+            ('{post_id}', 'Post ID', 'both'), 
             ('{username}', 'Creator Username', 'simpcity'), 
-            ('{date}', 'Published Date', 'both')
+            ('{date}', 'Published Date', 'both'),
+            ('{post_url}', 'Url of the Post', 'kemono'), 
         ]
         
         filtered_placeholders = [p for p in all_placeholders if p[2] == 'both' or p[2] == self.context or self.context == 'both']
@@ -367,7 +368,7 @@ class ExportLinksDialog(QDialog):
         return last_segment
 
     def _normalize_item(self, item):
-        if isinstance(item, tuple) and len(item) == 6:
+        if isinstance(item, tuple) and len(item) == 8:
             url = item[2]
             key = item[4] if item[4] else self.extract_key_from_url(url)
             return {
@@ -377,9 +378,10 @@ class ExportLinksDialog(QDialog):
                 "platform": item[3],
                 "key": key,
                 "thread_title": "",
-                "post_id": "",
+                "post_id": item[7],
                 "username": "",
-                "date": item[5]
+                "date": item[5],
+                "post_url": item[6]
             }
         elif isinstance(item, dict):
             url = item.get("url", "")
@@ -395,7 +397,8 @@ class ExportLinksDialog(QDialog):
                 "thread_title": item.get("thread_title", ""),
                 "post_id": str(item.get("post_id", "")),
                 "username": item.get("username", ""),
-                "date": item.get("date", "")
+                "date": item.get("date", ""),
+                "post_url": item.get("post_url", "")
             }
         return defaultdict(str)
 
