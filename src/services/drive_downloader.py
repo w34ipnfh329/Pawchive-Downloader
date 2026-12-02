@@ -10,15 +10,17 @@ import sys
 import io
 import hashlib  
 from contextlib import redirect_stdout
-from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
+from urllib.parse import urlparse, urlunparse, parse_qs, urlencode, unquote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
-
+from PySide6.QtCore import Qt
 import requests
 import cloudscraper
 from requests.adapters import HTTPAdapter      
 from urllib3.util.retry import Retry           
 from ..utils.file_utils import clean_folder_name
+from ..core.direct_download import DirectFileDownloadThread
+from gallery_dl import config, job, output
 
 try:
     from Crypto.Cipher import AES
@@ -227,7 +229,6 @@ def download_and_decrypt_mega_file(info, download_path, logger_func,
     else:
         logger_func(f"   [Mega] ❌ Incomplete download for '{file_name}'.")
 
-
 def _process_mega_folder(folder_id, folder_key, session, logger_func):
     try:
         master_key_bytes, _, _ = _parse_mega_key(folder_key)
@@ -409,17 +410,10 @@ def download_mega_file(mega_url, download_path, logger_func=print, progress_call
             logger_func("   [Mega] ℹ️ This looks like a link to a file inside a folder. Please use a direct, shareable link to the individual file.")
         if overall_progress_callback: overall_progress_callback(1, 1)
 
-def download_gdrive_file(url, download_path, logger_func=print, progress_callback_func=None, overall_progress_callback=None, use_post_subfolder=False, post_title=None):
+def download_gdrive_file(url, download_path, logger_func=print, progress_callback_func=None, overall_progress_callback=None):
     if not GDRIVE_AVAILABLE:
         logger_func("❌ Google Drive download failed: 'gdown' library is not installed.")
         return
-
-    final_download_path = download_path
-    if use_post_subfolder and post_title:
-        subfolder_name = clean_folder_name(post_title)
-        final_download_path = os.path.join(download_path, subfolder_name)
-        logger_func(f"   [G-Drive] Using post subfolder: '{subfolder_name}'")
-    os.makedirs(final_download_path, exist_ok=True)
 
     original_stdout = sys.stdout
     original_stderr = sys.stderr
@@ -433,9 +427,9 @@ def download_gdrive_file(url, download_path, logger_func=print, progress_callbac
         sys.stderr = captured_output_buffer
 
         # Ensure final_download_path ends with a separator so gdown creates the original folder name inside it
-        output_path = final_download_path if final_download_path.endswith(os.sep) else final_download_path + os.sep
+        output_path = download_path if download_path.endswith(os.sep) else download_path + os.sep
         if ('/drive.google.com/file/' in url):
-            paths = gdown.download(url, path=output_path, quiet=False, resume=True)
+            paths = gdown.download(url, output=output_path, quiet=False, resume=True)
         else:
             paths = gdown.download_folder(url, output=output_path, quiet=False, use_cookies=True, resume=True)
         
@@ -484,19 +478,15 @@ def download_gdrive_file(url, download_path, logger_func=print, progress_callbac
                 overall_progress_callback(-1, processed_files_count)
 
     if paths and all(os.path.exists(p) for p in paths):
-        final_folder_path = os.path.dirname(paths[0]) if paths else final_download_path
+        final_folder_path = os.path.dirname(paths[0]) if paths else download_path
         logger_func(f"   [G-Drive] ✅ Finished. Downloaded {len(paths)} file(s) to folder '{final_folder_path}'")
     else:
         logger_func(f"   [G-Drive] ❌ Download failed or folder was empty. Check the log above for details from gdown.")
 
-def download_dropbox_file(dropbox_link, download_path=".", logger_func=print, progress_callback_func=None, use_post_subfolder=False, post_title=None):
+def download_dropbox_file(dropbox_link, download_path=".", logger_func=print, progress_callback_func=None):
     logger_func(f"   [Dropbox] Attempting to download: {dropbox_link}")
 
     final_download_path = download_path
-    if use_post_subfolder and post_title:
-        subfolder_name = clean_folder_name(post_title)
-        final_download_path = os.path.join(download_path, subfolder_name)
-        logger_func(f"   [Dropbox] Using post subfolder: '{subfolder_name}'")
 
     parsed_url = urlparse(dropbox_link)
     query_params = parse_qs(parsed_url.query)
@@ -548,8 +538,7 @@ def download_gofile_folder(
     download_path,
     logger_func=print,
     progress_callback_func=None,
-    overall_progress_callback=None,
-    use_post_subfolder=True
+    overall_progress_callback=None
 ):    
     
     logger_func(f"   [Gofile] Initializing download for: {gofile_url}")
@@ -627,14 +616,7 @@ def download_gofile_folder(
             logger_func("   [Gofile] ❌ Not a folder.")
             return
 
-        folder_name = clean_folder_name(folder_info["name"])
-
-        if use_post_subfolder:
-            final_download_path = os.path.join(download_path, folder_name)
-            logger_func(f"   [Gofile] Subfolder per Post is ON. Saving to '{folder_name}'")
-        else:
-            final_download_path = download_path
-            logger_func("   [Gofile] Subfolder per Post is OFF. Saving files directly.")
+        final_download_path = download_path
 
         os.makedirs(final_download_path, exist_ok=True)
         files = [
@@ -690,19 +672,12 @@ def _mediafire_filename(url):
         return None
     return re.sub(r'[<>:"/\\|?*]', '_', unquote(parts[-1]))
 
-def download_mediafire_file(url, download_path, logger_func=print, progress_callback_func=None, overall_progress_callback=None, use_post_subfolder=False, post_title=None):
+def download_mediafire_file(url, download_path, logger_func=print, progress_callback_func=None, overall_progress_callback=None):
     if not MEDIAFIRE_DL_AVAILABLE:
         logger_func("❌ MediaFire download failed: 'mediafire-dl' library is not installed.")
         if overall_progress_callback: overall_progress_callback(1, 1)
         return
 
-    final_download_path = download_path
-    if use_post_subfolder and post_title:
-        subfolder_name = clean_folder_name(post_title)
-        final_download_path = os.path.join(download_path, subfolder_name)
-        logger_func(f"   [MediaFire] Using post subfolder: '{subfolder_name}'")
-    os.makedirs(final_download_path, exist_ok=True)
-    
     if overall_progress_callback: overall_progress_callback(1, 0)
 
     original_stdout = sys.stdout
@@ -720,7 +695,7 @@ def download_mediafire_file(url, download_path, logger_func=print, progress_call
         sys.stdout = captured_output_buffer
         sys.stderr = captured_output_buffer
 
-        output_path = final_download_path if not final_download_path.endswith(os.sep) else final_download_path.rstrip(os.sep)
+        output_path = download_path if not download_path.endswith(os.sep) else download_path.rstrip(os.sep)
         
         paths = MediafireDL.Download(url, output=output_path, filename=_mediafire_filename(url))
         
@@ -736,4 +711,27 @@ def download_mediafire_file(url, download_path, logger_func=print, progress_call
         logger_func(f"   [MediaFire] ❌ Download failed: {paths}")
         logger_func("   [MediaFire] ℹ️ The link may be private or deleted.")
     
+    if overall_progress_callback: overall_progress_callback(1, 1)
+
+def download_direct_file(url, download_path, logger_func=print, progress_callback_func=None, overall_progress_callback=None, use_post_subfolder=False, post_title=None):
+    config.set(("extractor",), "download", True)
+    config.set(("extractor",), "base-directory", download_path)
+
+    if overall_progress_callback: overall_progress_callback(1, 0)
+
+    try:    
+        logger_func(f"   [Direct] Starting download for: {url}")
+        
+        status = job.DownloadJob(url).run()
+        
+        logger_func(f"   [Direct] Download for {url} completed; Status Code: {status}")
+        
+    except BaseException:
+        logger_func(f"   [Direct] ❌ Download failed for: {url}")
+        traceback.print_exc()
+        raise
+    
+    finally:
+        config.set(("extractor",), "download", False)
+        
     if overall_progress_callback: overall_progress_callback(1, 1)

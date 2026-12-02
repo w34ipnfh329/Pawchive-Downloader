@@ -87,6 +87,13 @@ def clean_folder_name(name):
     if not cleaned:
         return "untitled_folder"
 
+    if len(cleaned) > MAX_FILENAME_COMPONENT_LENGTH:
+        cleaned = cleaned[:MAX_FILENAME_COMPONENT_LENGTH]
+
+    cleaned = cleaned.rstrip('. ')
+
+    return cleaned if cleaned else "untitled_folder"
+
 
 def clean_filename(name):
     """

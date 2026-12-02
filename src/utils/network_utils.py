@@ -175,6 +175,7 @@ def get_link_platform(url):
     Returns:
         str: The name of the platform (e.g., 'mega', 'google drive') or 'external'.
     """
+    direct_platforms = {'catbox'}
     try:
         domain = urlparse(url).netloc.lower()
         if 'drive.google.com' in domain: return 'google drive'
@@ -190,6 +191,9 @@ def get_link_platform(url):
         if 'pawchive.st' in domain or 'pawchive.pw' in domain: return 'pawchive'
         if 'kemono.su' in domain or 'kemono.party' in domain or 'kemono.cr' in domain: return 'kemono'
         if 'coomer.su' in domain or 'coomer.party' in domain or 'coomer.st' in domain: return 'coomer'
+        if 'coomer.su' in domain or 'coomer.party' in domain or 'coomer.st' in domain: return 'coomer'
+        if any(domain == platform or domain.endswith("." + platform) for platform in direct_platforms):
+            return "direct"
         
         parts = domain.split('.')
         if len(parts) >= 2:

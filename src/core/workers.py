@@ -22,7 +22,9 @@ from urllib .parse import urlparse
 import requests
 import cloudscraper 
 import shutil
-import subprocess
+import glob
+import traceback, logging
+from gallery_dl import config, job, output
 try:
     import imagehash
     IMAGEHASH_AVAILABLE = True
@@ -82,24 +84,58 @@ from ..config.constants import *
 from ..ui.dialogs.SinglePDF import create_individual_pdf
 
 GLOBAL_FILE_LOCK = threading.Lock()
+METADATA_LOCK = threading.Lock()
 
-def write_metadata(path, url):
+_METADATA_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1,
+    thread_name_prefix="Metadata",
+)
+
+def initialize_gdl_config():
+    config.clear()
+    config.set(("extractor",), "directory", [])
+    config.set(("extractor",), "download", False)
+    config.set(
+        ("extractor",),
+        "postprocessors",
+        [
+            {
+                "name": "metadata",
+                "event": "post",
+                "filename": "{user}_{id}_{category}_{subcategory}_metadata.json",
+                "whitelist": ["ao3", "exhentai", "hentaifoundry", "kemono", "pawchive", "patreon", "pixiv"],
+            }
+        ],
+    )
+
+def _write_metadata(path, url, post_id, logger=None):
+    log = logger or (lambda message: None)
     
-    if os.path.exists(os.path.join(path, "info.json")):
-        return
-    
-    cmd = [
-        "E:\\Misc\\Toolbox\\External\\Gallery-DL\\gallery-dl.exe",
-        "-q",
-        "--config-ignore",
-        "--write-info-json",
-        "--no-download",
-        "-D",
-        path,
-        url
-    ]
-    
-    subprocess.run(cmd, capture_output=False, text=False, check=False)
+    try:
+        with METADATA_LOCK:
+            if any(n.endswith("_metadata.json") for n in os.listdir(path)):
+                return
+
+            config.set(("extractor",), "base-directory", path)
+            
+            log(f"⬇️ Downloading metadata file for post at {url}")
+            
+            status = job.DownloadJob(url).run()
+            
+            log(f"Metadata download job completed; Status Code: {status}")
+            
+            if any(n.endswith("_metadata.json") for n in os.listdir(path)):
+                log(f"✅ Metadata file successfully downloaded for post at ({url})")
+            else:
+                log(f"Metadata file download error; Error Code: {status}")
+            
+    except BaseException:
+            log(f"Metadata download failed for post at {url}")
+            traceback.print_exc()
+            raise
+            
+def write_metadata(path, url, post_id, logger=None):
+    return _METADATA_EXECUTOR.submit(_write_metadata, path, url, post_id, logger)
 
 def robust_clean_name(name):
     """A more robust function to remove illegal characters for filenames and folders."""
@@ -117,7 +153,7 @@ def robust_clean_name(name):
 class PostProcessorSignals (QObject ):
     progress_signal =Signal (str )
     file_download_status_signal =Signal (bool )
-    external_link_signal = Signal(str, str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str, str, str)
     file_progress_signal =Signal (str ,object )
     file_successfully_downloaded_signal =Signal (dict )
     missed_character_post_signal =Signal (str ,str )
@@ -286,6 +322,7 @@ class PostProcessorWorker:
         self.date_filter_mode = date_filter_mode
         self.date_filter_start = date_filter_start
         self.date_filter_end = date_filter_end
+        self.duplicate_post = False
         
         if 'kemono' in self.api_url_input.lower():
             self.db = DatabaseManager()
@@ -620,6 +657,7 @@ class PostProcessorWorker:
             if self.keep_duplicates_mode == DUPLICATE_HANDLING_HASH and getattr(self, 'platform_db', None) and url_hash:
                 if self.platform_db.is_file_downloaded(self.user_id, url_hash):
                     self.logger(f"   -> Skip (Database Match): File hash '{url_hash}' already recorded in database. Skipping download.")
+                    self.duplicate_post = True
                     return 0, 1, file_info.get('name'), False, FILE_DOWNLOAD_STATUS_SKIPPED, None
 
             # 2. Check Session Cache (Intra-session duplicates)
@@ -947,9 +985,6 @@ class PostProcessorWorker:
             
             files = [final_save_path_check]
             
-            if os.path.exists(target_folder_path):
-                write_metadata(download_directory, post_url)
-            
             if not os.path.exists(final_save_path_check):
                 for entry in os.scandir(target_folder_path):
                     if not entry.is_file():
@@ -963,6 +998,9 @@ class PostProcessorWorker:
                     
                     files.append(entry.path)
                     continue
+            else:
+                self.duplicate_post = True
+                
 
             for file in files:
                 if os.path.exists(final_save_path_check):
@@ -980,6 +1018,7 @@ class PostProcessorWorker:
                                     hash_from_disk.update(chunk)
                             if url_stem.lower() == hash_from_disk.hexdigest():
                                 self.logger(f"   -> Skip (Hash Match): The existing file is a perfect match.")
+                                self.duplicate_post = True
                                 
                                 if getattr(self, 'platform_db', None):
                                     try:
@@ -1019,6 +1058,7 @@ class PostProcessorWorker:
                                 self.logger(f"   -> Hash Mismatch. Existing file differs. Downloading with a suffix.")
                         else:
                             # Non-hash filename: filename uniqueness is the dedup key, skip.
+                            self.duplicate_post = True
                             self.logger(f"   -> Skip (Exists): '{filename_to_save_in_main_path}' already downloaded.")
                             return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
                     except Exception as e:
@@ -2453,50 +2493,55 @@ class PostProcessorWorker:
 
                     original_cleaned_post_title_for_sub = final_subfolder_name.strip()
                     self.logger(f"   ℹ️ Applying custom subfolder format: '{original_cleaned_post_title_for_sub}'")
-
-                base_path_for_post_subfolder = determined_post_save_path_for_history
-                suffix_counter = 0
-                folder_creation_successful = False
-                post_id_for_folder = str(self.post.get('id', 'unknown_id'))
-
-                while not folder_creation_successful:
-                    if suffix_counter == 0:
-                        name_candidate = original_cleaned_post_title_for_sub
-                    else:
-                        name_candidate = f"{original_cleaned_post_title_for_sub} #{suffix_counter}"
                     
-                    potential_post_subfolder_path = os.path.join(base_path_for_post_subfolder, name_candidate)
-                    id_file_path = os.path.join(potential_post_subfolder_path, f".postid_{post_id_for_folder}")
-
-                    if not os.path.exists(potential_post_subfolder_path):
-                        try:
-                            os.makedirs(potential_post_subfolder_path, exist_ok=True)
-                            if self.create_postid_files:
-                                with open(id_file_path, 'w') as f:
-                                    f.write(post_id_for_folder)
-                            
-                            created_post_subfolder_path = potential_post_subfolder_path
-                            final_post_subfolder_name = name_candidate
-                            folder_creation_successful = True
-                            if suffix_counter > 0:
-                                self.logger(f"   Post subfolder name conflict: Using '{final_post_subfolder_name}' to avoid mixing posts.")
-                        except OSError as e_mkdir:
-                            self.logger(f"   ❌ Error creating directory '{potential_post_subfolder_path}': {e_mkdir}.")
-                            suffix_counter += 1
-                            continue                
-                    else:
-                        if os.path.exists(id_file_path):
-                            self.logger(f"   ℹ️ Re-using existing post subfolder: '{name_candidate}'")
-                            final_post_subfolder_name = name_candidate
-                            folder_creation_successful = True
+                if not self.extract_links_only:
+                    base_path_for_post_subfolder = determined_post_save_path_for_history
+                    suffix_counter = 0
+                    folder_creation_successful = False
+                    post_id_for_folder = str(self.post.get('id', 'unknown_id'))
+                
+                    while not folder_creation_successful:
+                        if suffix_counter == 0:
+                            name_candidate = original_cleaned_post_title_for_sub
                         else:
-                            suffix_counter += 1
-                            if suffix_counter > 100:
-                                self.logger(f"   ⚠️ Exceeded 100 attempts to find unique subfolder for '{original_cleaned_post_title_for_sub}'.")
-                                final_post_subfolder_name = f"{original_cleaned_post_title_for_sub}_{uuid.uuid4().hex[:8]}"
-                                os.makedirs(os.path.join(base_path_for_post_subfolder, final_post_subfolder_name), exist_ok=True)
-                                break
-                determined_post_save_path_for_history = os.path.join(base_path_for_post_subfolder, final_post_subfolder_name)
+                            name_candidate = f"{original_cleaned_post_title_for_sub} #{suffix_counter}"
+                        
+                        potential_post_subfolder_path = os.path.join(base_path_for_post_subfolder, name_candidate)
+                        id_file_path = os.path.join(potential_post_subfolder_path, f".postid_{post_id_for_folder}")
+
+                        if not os.path.exists(potential_post_subfolder_path):
+                            try:
+                                os.makedirs(potential_post_subfolder_path, exist_ok=True)
+                                if self.create_postid_files:
+                                    with open(id_file_path, 'w') as f:
+                                        f.write(post_id_for_folder)
+                                
+                                created_post_subfolder_path = potential_post_subfolder_path
+                                final_post_subfolder_name = name_candidate
+                                folder_creation_successful = True
+                                if suffix_counter > 0:
+                                    self.logger(f"   Post subfolder name conflict: Using '{final_post_subfolder_name}' to avoid mixing posts.")
+                            except OSError as e_mkdir:
+                                self.logger(f"   ❌ Error creating directory '{potential_post_subfolder_path}': {e_mkdir}.")
+                                suffix_counter += 1
+                                continue                
+                        else:
+                            if os.path.exists(id_file_path):
+                                self.logger(f"   ℹ️ Re-using existing post subfolder: '{name_candidate}'")
+                                final_post_subfolder_name = name_candidate
+                                folder_creation_successful = True
+                            else:
+                                suffix_counter += 1
+                                if suffix_counter > 100:
+                                    self.logger(f"   ⚠️ Exceeded 100 attempts to find unique subfolder for '{original_cleaned_post_title_for_sub}'.")
+                                    final_post_subfolder_name = f"{original_cleaned_post_title_for_sub}_{uuid.uuid4().hex[:8]}"
+                                    os.makedirs(os.path.join(base_path_for_post_subfolder, final_post_subfolder_name), exist_ok=True)
+                                    break
+                    determined_post_save_path_for_history = os.path.join(base_path_for_post_subfolder, final_post_subfolder_name)
+                else:
+                    final_post_subfolder_name = original_cleaned_post_title_for_sub
+                    determined_post_save_path_for_history = os.path.join(determined_post_save_path_for_history, final_post_subfolder_name)
+                                    
 
             if (self.show_external_links or self.extract_links_only):
                 unique_links_data = {}
@@ -2554,7 +2599,7 @@ class PostProcessorWorker:
                             if platform not in scraped_platforms:
                                 post_date = self.post.get('published') or self.post.get('added') or ""
                                 self._emit_signal(
-                                    'external_link', final_post_subfolder_name or post_title, link_text, final_link_url_to_emit, platform, "", post_date)
+                                    'external_link', final_post_subfolder_name or post_title, link_text, final_link_url_to_emit, platform, "", post_date, post_page_url, post_id)
                                 links_emitted_count += 1
                         if links_emitted_count > 0: self.logger(f"   🔗 Found {links_emitted_count} potential external link(s) in post content.")
                     except Exception as e:
@@ -3104,8 +3149,8 @@ class PostProcessorWorker:
                     if comb_doc_path:
                         total_downloaded_this_post += 1
                         
-                if total_downloaded_this_post > 0:
-                    write_metadata(download_directory, post_url)
+                if total_downloaded_this_post > 0 or self.duplicate_post:
+                    write_metadata(determined_post_save_path_for_history, post_page_url, post_id, logger=self.logger,)
                     
                 self.logger(f"   Post {post_id} Summary: Downloaded={total_downloaded_this_post}, Skipped Files={total_skipped_this_post}")
 
@@ -3156,7 +3201,7 @@ class DownloadThread(QThread):
     add_character_prompt_signal = Signal(str)
     file_download_status_signal = Signal(bool)
     finished_signal = Signal(int, int, bool, list)
-    external_link_signal = Signal(str, str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str, str, str)
     file_successfully_downloaded_signal = Signal(dict)
     file_progress_signal = Signal(str, object)
     retryable_file_failed_signal = Signal(list)

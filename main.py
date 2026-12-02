@@ -112,7 +112,7 @@ except ImportError:
 from src.ui.main_window import DownloaderApp
 from src.core.visual_sorter import VisualSorter
 from src.config.constants import CONFIG_ORGANIZATION_NAME, CONFIG_APP_NAME_MAIN
-
+from src.core.workers import initialize_gdl_config
 # Optional: Set a global variable or pass it into modules if needed
 # Or re-export it via constants.py for cleaner imports
 
@@ -264,7 +264,9 @@ def main():
         QCoreApplication.setOrganizationName(CONFIG_ORGANIZATION_NAME)
         QCoreApplication.setApplicationName(CONFIG_APP_NAME_MAIN)
         preload_ai_model()
-
+        
+        initialize_gdl_config()
+        
         # --- Windows Taskbar AppUserModelID ---
         # Only override AppUserModelID when running unfrozen (via python.exe) so dev
         # runs don't group under python.exe. Frozen .exe builds should keep their

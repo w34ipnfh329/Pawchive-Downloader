@@ -107,7 +107,7 @@ class PostProcessorSignals(QObject):
     """A collection of signals for the DownloaderApp to communicate with itself across threads."""
     progress_signal = Signal(str)
     file_download_status_signal = Signal(bool)
-    external_link_signal = Signal(str, str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str, str, str)
     file_progress_signal = Signal(str, object)
     file_successfully_downloaded_signal = Signal(dict)
     missed_character_post_signal = Signal(str, str)
@@ -126,7 +126,7 @@ class DownloaderApp (QWidget ):
     file_successfully_downloaded_signal =Signal (dict )
     post_processed_for_history_signal =Signal (dict )
     finished_signal =Signal (int ,int ,bool ,list )
-    external_link_signal = Signal(str, str, str, str, str, str)
+    external_link_signal = Signal(str, str, str, str, str, str, str, str)
     file_progress_signal =Signal (str ,object )
     fetch_only_complete_signal = Signal(list)
     batch_update_check_complete_signal = Signal(list)
@@ -1108,7 +1108,7 @@ class DownloaderApp (QWidget ):
         fetch_first_enabled = self.settings.value(FETCH_FIRST_KEY, False, type=bool)
         url_text = self.link_input.text().strip()
         
-        is_queue_command = (url_text.lower() == "start queue")
+        is_queue_command = (url_text.strip().lower() in ["start queue", "queue", "start", "sq", "q"])
         
         if hasattr(self, 'add_queue_btn'):
             should_enable_queue = (
@@ -2711,11 +2711,11 @@ class DownloaderApp (QWidget ):
                 self .download_extracted_links_button .setEnabled (False )
                 return 
 
-            supported_platforms_for_button ={'mega','google drive','dropbox', 'mediafire'}
-            has_supported_links =any (
-                link_info [3 ].lower ()in supported_platforms_for_button for link_info in self .extracted_links_cache
-                for link_info in self.extracted_links_cache 
-           
+            supported_platforms_for_button ={'mega','google drive','dropbox', 'mediafire', 'direct'}
+            direct_platforms = {'catbox'}
+            has_supported_links = any(
+                link_info[3].lower() in supported_platforms_for_button | direct_platforms
+                for link_info in self.extracted_links_cache
             )
             self .download_extracted_links_button .setEnabled (is_only_links and has_supported_links )
 
@@ -2724,18 +2724,21 @@ class DownloaderApp (QWidget ):
         if not (self .radio_only_links and self .radio_only_links .isChecked ()):
             self .log_signal .emit ("ℹ️ Download extracted links button clicked, but not in 'Only Links' mode.")
             return 
-
-        supported_platforms ={'mega','google drive','dropbox', 'mediafire'}
+        direct_platforms = {'catbox'}
+        supported_platforms ={'mega','google drive','dropbox', 'mediafire', 'direct'}
         links_to_show_in_dialog =[]
         for link_data_tuple in self .extracted_links_cache :
             platform =link_data_tuple [3 ].lower ()
+            if platform in direct_platforms: platform = 'direct' 
             if platform in supported_platforms :
                 links_to_show_in_dialog .append ({
                 'title':link_data_tuple [0 ],
                 'link_text':link_data_tuple [1 ],
                 'url':link_data_tuple [2 ],
                 'platform':platform ,
-                'key':link_data_tuple [4 ]
+                'key':link_data_tuple [4 ],
+                'post_url': link_data_tuple [5 ],
+                'post_id': link_data_tuple [6 ],
                 })
 
         if not links_to_show_in_dialog :
@@ -3164,17 +3167,14 @@ class DownloaderApp (QWidget ):
         print(f"  ==> Returning: {result}")
         return result
 
-    def handle_external_link_signal (self, post_title, link_text, link_url, platform, decryption_key, date=""):
+    def handle_external_link_signal (self, post_title, link_text, link_url, platform, decryption_key, date="", post_url="", post_id=""):
         """
         Catches external links (Mega, Google Drive, etc.) found inside post descriptions 
         by the background worker and adds them to the processing queue.
         """
         link_data = (post_title, link_text, link_url, platform, decryption_key)
-        cache_item = (*link_data, date)
+        cache_item = (*link_data, post_url, post_id, date)
         self .external_link_queue .append (link_data )
-        if self .radio_only_links and self .radio_only_links .isChecked ():
-            self .extracted_links_cache .append (link_data )
-            self ._update_download_extracted_links_button_state ()
 
         is_only_links_mode =self .radio_only_links and self .radio_only_links .isChecked ()
         should_display_in_external_log =self .show_external_links and not is_only_links_mode 
@@ -3557,8 +3557,8 @@ class DownloaderApp (QWidget ):
         self._current_link_post_title = None
 
         filtered_link_queue = deque()
-        for post_title, link_text, link_url, platform, decryption_key, _date in self.extracted_links_cache:
-            
+        for item in self.extracted_links_cache:
+            post_title, link_text, link_url, platform, decryption_key = item[:5]
             matches_search =(not search_term or
             (post_title and search_term in post_title.lower()) or
             search_term in link_text .lower ()or

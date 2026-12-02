@@ -2622,8 +2622,8 @@ class PostsTabWidget(QWidget):
 
     def _reset_posts_date_filter(self):
         self.posts_date_filter_checkbox.setChecked(False)
-        self.posts_date_filter_mode = DATE_FILTER_EXACT
-        self.posts_date_filter_mode_btn.setText("Exact Date")
+        self.posts_date_filter_mode = DATE_FILTER_AFTER
+        self.posts_date_filter_mode_btn.setText("After Date")
         self.posts_date_filter_sep.setVisible(False)
         self.posts_date_filter_end.setVisible(False)
         self.posts_date_filter_start.setDate(QDate.currentDate())

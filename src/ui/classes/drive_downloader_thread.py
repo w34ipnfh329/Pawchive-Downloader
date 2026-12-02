@@ -45,17 +45,13 @@ class DriveDownloadThread(QThread):
                     self.drive_url, self.output_dir,
                     logger_func=self.logger_func,
                     progress_callback_func=self.file_progress_signal.emit,
-                    overall_progress_callback=self.overall_progress_signal.emit,
-                    use_post_subfolder=self.use_post_subfolder,
-                    post_title="Google Drive Download"
+                    overall_progress_callback=self.overall_progress_signal.emit
                 )
             elif self.platform == 'dropbox':
                 download_dropbox_file(
                     self.drive_url, self.output_dir,
                     logger_func=self.logger_func,
-                    progress_callback_func=self.file_progress_signal.emit,
-                    use_post_subfolder=self.use_post_subfolder,
-                    post_title="Dropbox Download"
+                    progress_callback_func=self.file_progress_signal.emit
                 )
             elif self.platform == 'gofile':
                 download_gofile_folder(
@@ -63,17 +59,14 @@ class DriveDownloadThread(QThread):
                     self.output_dir,
                     logger_func=self.logger_func,
                     progress_callback_func=self.file_progress_signal.emit,
-                    overall_progress_callback=self.overall_progress_signal.emit,
-                    use_post_subfolder=self.use_post_subfolder
+                    overall_progress_callback=self.overall_progress_signal.emit
                 )
             elif self.platform == 'mediafire':
                 download_mediafire_file(
                     self.drive_url, self.output_dir,
                     logger_func=self.logger_func,
                     progress_callback_func=self.file_progress_signal.emit,
-                    overall_progress_callback=self.overall_progress_signal.emit,
-                    use_post_subfolder=self.use_post_subfolder,
-                    post_title="MediaFire Download"
+                    overall_progress_callback=self.overall_progress_signal.emit
                 )
 
             self.finished_signal.emit(1, 0, self.is_cancelled, [])
