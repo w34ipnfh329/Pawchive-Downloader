@@ -95,6 +95,7 @@ def initialize_gdl_config():
     config.clear()
     config.set(("extractor",), "directory", [])
     config.set(("extractor",), "download", False)
+    config.set(("extractor", "pawchive"), "archives", True)
     config.set(
         ("extractor",),
         "postprocessors",
@@ -113,7 +114,7 @@ def _write_metadata(path, url, post_id, logger=None):
     
     try:
         with METADATA_LOCK:
-            if any(n.endswith("_metadata.json") for n in os.listdir(path)):
+            if any(entry.name.endswith(".json") for entry in os.scandir(path)):
                 return
 
             config.set(("extractor",), "base-directory", path)
@@ -124,7 +125,7 @@ def _write_metadata(path, url, post_id, logger=None):
             
             log(f"Metadata download job completed; Status Code: {status}")
             
-            if any(n.endswith("_metadata.json") for n in os.listdir(path)):
+            if any(entry.name.endswith(".json") for entry in os.scandir(path)):
                 log(f"✅ Metadata file successfully downloaded for post at ({url})")
             else:
                 log(f"Metadata file download error; Error Code: {status}")
@@ -657,7 +658,7 @@ class PostProcessorWorker:
             if self.keep_duplicates_mode == DUPLICATE_HANDLING_HASH and getattr(self, 'platform_db', None) and url_hash:
                 if self.platform_db.is_file_downloaded(self.user_id, url_hash):
                     self.logger(f"   -> Skip (Database Match): File hash '{url_hash}' already recorded in database. Skipping download.")
-                    self.duplicate_post = True
+                    # self.duplicate_post = True
                     return 0, 1, file_info.get('name'), False, FILE_DOWNLOAD_STATUS_SKIPPED, None
 
             # 2. Check Session Cache (Intra-session duplicates)
@@ -2514,7 +2515,7 @@ class PostProcessorWorker:
                                 os.makedirs(potential_post_subfolder_path, exist_ok=True)
                                 if self.create_postid_files:
                                     with open(id_file_path, 'w') as f:
-                                        f.write(post_id_for_folder)
+                                        f.write(f"{post_id_for_folder}\n{post_page_url}")
                                 
                                 created_post_subfolder_path = potential_post_subfolder_path
                                 final_post_subfolder_name = name_candidate
