@@ -101,7 +101,7 @@ class ExternalLinkDownloadThread(QThread):
                 
                 if not os.path.exists(id_file_path):
                     with open(id_file_path, 'w') as f:
-                        f.write(post_id)
+                        f.write(f"{post_id}\n{post_url}")
 
                 write_metadata(final_download_path, post_url, post_id, self.parent_logger_func)
                 self.file_complete_signal.emit(full_url, True)

@@ -111,7 +111,7 @@ class ExportLinksDialog(QDialog):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             
             def insert_text(checked=False, t=p_text):
-                formatted = f" {t}\n" if t == '{post_title} {url}' else f"[{t}] "
+                formatted = f" {t}\n" if t == '{post_title} {url}' else f"{t} "
                 self.custom_format_input.insertPlainText(formatted)
                 
             btn.clicked.connect(insert_text)
@@ -378,10 +378,10 @@ class ExportLinksDialog(QDialog):
                 "platform": item[3],
                 "key": key,
                 "thread_title": "",
-                "post_id": item[7],
+                "post_id": item[6],
                 "username": "",
-                "date": item[5],
-                "post_url": item[6]
+                "date": item[7],
+                "post_url": item[5]
             }
         elif isinstance(item, dict):
             url = item.get("url", "")
@@ -474,7 +474,8 @@ class ExportLinksDialog(QDialog):
                             thread_title=item.get('thread_title', ''),
                             post_id=item.get('post_id', ''),
                             username=item.get('username', ''),
-                            date=item.get('date', '')
+                            date=item.get('date', ''),
+                            post_url=item.get('post_url', '')
                         )
                     except KeyError:
                         formatted_line = template
