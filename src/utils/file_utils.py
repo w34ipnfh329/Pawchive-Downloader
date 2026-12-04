@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import json
 from datetime import datetime
 from ..config.constants import (
     MAX_FILENAME_COMPONENT_LENGTH, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS,
@@ -42,6 +43,33 @@ def get_app_base_path():
     # Plain Python: go up two levels from src/utils/ to reach the project root
     return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
+def log_missing_file(path, download_url, post_url, post_id, info=""):
+    missing_file_marker_path = os.path.join(path, f".missing")
+
+    if not os.path.exists(missing_file_marker_path):
+        data = {
+            download_url: {
+                "post_id": post_id,
+                "post_url": post_url,
+                "error": info,
+            }
+        }
+        
+        with open(missing_file_marker_path, 'w') as f:
+            json.dump(data, f, indent=4)
+    else:
+        with open(missing_file_marker_path, 'r') as f:
+            data = json.load(f)
+            
+            if data.get(download_url) is None:
+                data[f'{download_url}'] = {
+                    "post_id": post_id,
+                    "post_url": post_url,
+                    "error": info,
+                }
+                
+                with open(missing_file_marker_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=4)
 
 def clean_folder_name(name):
     """

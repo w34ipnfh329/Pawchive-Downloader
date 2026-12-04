@@ -72,7 +72,7 @@ from ..services.drive_downloader import (
 from ..utils.file_utils import (
     is_image, is_video, is_zip, is_rar, is_archive, is_audio, KNOWN_NAMES,
     clean_filename, clean_folder_name, format_custom_suffix, format_custom_date,
-    get_app_base_path
+    get_app_base_path, log_missing_file
 )
 from ..utils.network_utils import prepare_cookies_for_request, get_link_platform
 from ..utils.text_utils import (
@@ -2669,6 +2669,8 @@ class PostProcessorWorker:
                         self.logger(f"   ⚠️ Skipping attachment {idx + 1} for post {post_id}: Missing name (Path: {att_path})")
                 else:
                     self.logger(f"   ⚠️ Skipping invalid attachment {idx + 1} for post {post_id}: {str(att_info)[:100]}")
+                    
+                    log_missing_file(final_post_subfolder_name, post_main_file_info.get('url') or post_main_file_info.get('temp_url'), post_page_url, post_id, str(att_info))
 
             if self.keep_duplicates_mode == DUPLICATE_HANDLING_HASH:
                 unique_files_by_url = {}
