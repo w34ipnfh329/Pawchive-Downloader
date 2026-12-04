@@ -72,7 +72,7 @@ from ..services.drive_downloader import (
 from ..utils.file_utils import (
     is_image, is_video, is_zip, is_rar, is_archive, is_audio, KNOWN_NAMES,
     clean_filename, clean_folder_name, format_custom_suffix, format_custom_date,
-    get_app_base_path, log_missing_file
+    get_app_base_path, retrieve_missing_log_file_data, append_missing_file_data, log_missing_data
 )
 from ..utils.network_utils import prepare_cookies_for_request, get_link_platform
 from ..utils.text_utils import (
@@ -2645,6 +2645,9 @@ class PostProcessorWorker:
                 else:
                     self.logger(f"   ⚠️ Skipping main file for post {post_id}: Missing name (Path: {file_path})")
 
+            log_missing_file = False
+            data = retrieve_missing_log_file_data(determined_post_save_path_for_history)
+            
             for idx, att_info in enumerate(post_attachments):
                 if isinstance(att_info, dict) and (att_info.get('path') or att_info.get('temp_url')):
                     att_path = (att_info.get('path') or '').lstrip('/')
@@ -2670,7 +2673,11 @@ class PostProcessorWorker:
                 else:
                     self.logger(f"   ⚠️ Skipping invalid attachment {idx + 1} for post {post_id}: {str(att_info)[:100]}")
                     
-                    log_missing_file(final_post_subfolder_name, post_main_file_info.get('url') or post_main_file_info.get('temp_url'), post_page_url, post_id, str(att_info))
+                    log_missing_file = True
+                    append_missing_file_data(data, att_info.get('name'), str(att_info))
+            
+            if log_missing_file:
+                log_missing_data(data, determined_post_save_path_for_history, post_page_url, post_id)
 
             if self.keep_duplicates_mode == DUPLICATE_HANDLING_HASH:
                 unique_files_by_url = {}

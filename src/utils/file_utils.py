@@ -43,34 +43,42 @@ def get_app_base_path():
     # Plain Python: go up two levels from src/utils/ to reach the project root
     return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
-def log_missing_file(path, download_url, post_url, post_id, info=""):
+def retrieve_missing_log_file_data(path):
+    os.makedirs(path, exist_ok=True)
+    
     missing_file_marker_path = os.path.join(path, f".missing")
+    
+    if os.path.exists(missing_file_marker_path):
+        with open(missing_file_marker_path, 'r', encoding="utf-8") as f:
+            try:
+                return json.load(f).get("files") or {}
+            except json.JSONDecodeError:
+                return {}
 
-    if not os.path.exists(missing_file_marker_path):
-        data = {
-            download_url: {
-                "post_id": post_id,
-                "post_url": post_url,
-                "error": info,
-            }
-        }
-        
-        with open(missing_file_marker_path, 'w') as f:
-            json.dump(data, f, indent=4)
     else:
-        with open(missing_file_marker_path, 'r') as f:
-            data = json.load(f)
-            
-            if data.get(download_url) is None:
-                data[f'{download_url}'] = {
-                    "post_id": post_id,
-                    "post_url": post_url,
-                    "error": info,
-                }
-                
-                with open(missing_file_marker_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=4)
+        return {}
 
+def append_missing_file_data(data, download_url, info=""):
+    if data.get(download_url) is None:
+        data[f'{download_url}'] = info
+
+def log_missing_data(data, path, post_url, post_id):
+    missing_file_marker_path = os.path.join(path, f".missing")
+    
+    with open(missing_file_marker_path, 'w', encoding="utf-8") as f:
+        json.dump({
+            "post_url" : post_url,
+            "post_id" : post_id,
+            "files": data
+        }, f, indent=4)
+
+def log_missing_file(path, download_url, post_url, post_id, info=""):
+    data = retrieve_missing_log_file_data(path)
+    
+    append_missing_file_data(data, download_url, info)
+    
+    log_missing_data(data, path, post_url, post_id)
+                    
 def clean_folder_name(name):
     """
     Sanitizes a string to make it a valid folder name.
