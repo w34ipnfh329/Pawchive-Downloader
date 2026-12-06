@@ -58,9 +58,12 @@ def retrieve_missing_log_file_data(path):
     else:
         return {}
 
-def append_missing_file_data(data, download_url, info=""):
-    if data.get(download_url) is None:
-        data[f'{download_url}'] = info
+def append_missing_file_data(data, filename, download_url, info=""):
+    if data.get(filename) is None:
+        data[f'{filename}'] = {
+            "link": download_url,
+            "info": info
+        }
 
 def log_missing_data(data, path, post_url, post_id):
     missing_file_marker_path = os.path.join(path, f".missing")
@@ -72,12 +75,16 @@ def log_missing_data(data, path, post_url, post_id):
             "files": data
         }, f, indent=4)
 
-def log_missing_file(path, download_url, post_url, post_id, info=""):
+def log_missing_file(path, filename, download_url, post_url, post_id, info=""):
     data = retrieve_missing_log_file_data(path)
     
-    append_missing_file_data(data, download_url, info)
+    append_missing_file_data(data, filename, download_url, info)
     
     log_missing_data(data, path, post_url, post_id)
+    
+def log_postid_file(path, post_id, post_url):
+    with open(path, 'w', encoding="utf-8") as f:
+        json.dump({post_id: post_url}, f, indent=4)
                     
 def clean_folder_name(name):
     """

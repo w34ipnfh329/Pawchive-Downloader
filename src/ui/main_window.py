@@ -999,7 +999,7 @@ class DownloaderApp (QWidget ):
         return default_text 
 
     def _load_saved_download_location (self ):
-        saved_location ="G:\\"
+        saved_location ="G:\\[AI-Generated]"
         if saved_location and os .path .isdir (saved_location ):
             if hasattr (self ,'dir_input')and self .dir_input :
                 self .dir_input .setText (saved_location )
@@ -7143,7 +7143,7 @@ class DownloaderApp (QWidget ):
         if preserve_dir is not None :
             self .dir_input .setText (preserve_dir )
         else:
-            self .dir_input .setText ('G:\\' )
+            self .dir_input .setText ('G:\\[AI-Generated]' )
         self .external_link_queue .clear ();self .extracted_links_cache =[]
         self ._is_processing_external_link_queue =False ;self ._current_link_post_title =None 
         if self .pause_event :self .pause_event .clear ()

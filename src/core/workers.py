@@ -72,7 +72,7 @@ from ..services.drive_downloader import (
 from ..utils.file_utils import (
     is_image, is_video, is_zip, is_rar, is_archive, is_audio, KNOWN_NAMES,
     clean_filename, clean_folder_name, format_custom_suffix, format_custom_date,
-    get_app_base_path, retrieve_missing_log_file_data, append_missing_file_data, log_missing_data
+    get_app_base_path, retrieve_missing_log_file_data, append_missing_file_data, log_missing_data, log_missing_file, log_postid_file
 )
 from ..utils.network_utils import prepare_cookies_for_request, get_link_platform
 from ..utils.text_utils import (
@@ -114,8 +114,22 @@ def _write_metadata(path, url, post_id, logger=None):
     
     try:
         with METADATA_LOCK:
-            if any(entry.name.endswith(".json") for entry in os.scandir(path)):
+            if not os.path.exists(path):
                 return
+            
+            file_count = 0
+            filename = ""
+            
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    file_count += 1
+                    filename = entry.name
+                    
+                    if entry.name.endswith(".json"):
+                        return
+                    
+                if file_count < 2 and (filename  == "" or filename.startswith(".postid")):
+                    return
 
             config.set(("extractor",), "base-directory", path)
             
@@ -323,7 +337,7 @@ class PostProcessorWorker:
         self.date_filter_mode = date_filter_mode
         self.date_filter_start = date_filter_start
         self.date_filter_end = date_filter_end
-        self.duplicate_post = False
+        self.download_post_metadata = False
         
         if 'kemono' in self.api_url_input.lower():
             self.db = DatabaseManager()
@@ -658,7 +672,7 @@ class PostProcessorWorker:
             if self.keep_duplicates_mode == DUPLICATE_HANDLING_HASH and getattr(self, 'platform_db', None) and url_hash:
                 if self.platform_db.is_file_downloaded(self.user_id, url_hash):
                     self.logger(f"   -> Skip (Database Match): File hash '{url_hash}' already recorded in database. Skipping download.")
-                    # self.duplicate_post = True
+                    self.download_post_metadata = True
                     return 0, 1, file_info.get('name'), False, FILE_DOWNLOAD_STATUS_SKIPPED, None
 
             # 2. Check Session Cache (Intra-session duplicates)
@@ -1000,7 +1014,7 @@ class PostProcessorWorker:
                     files.append(entry.path)
                     continue
             else:
-                self.duplicate_post = True
+                self.download_post_metadata = True
                 
 
             for file in files:
@@ -1019,7 +1033,7 @@ class PostProcessorWorker:
                                     hash_from_disk.update(chunk)
                             if url_stem.lower() == hash_from_disk.hexdigest():
                                 self.logger(f"   -> Skip (Hash Match): The existing file is a perfect match.")
-                                self.duplicate_post = True
+                                self.download_post_metadata = True
                                 
                                 if getattr(self, 'platform_db', None):
                                     try:
@@ -1059,7 +1073,7 @@ class PostProcessorWorker:
                                 self.logger(f"   -> Hash Mismatch. Existing file differs. Downloading with a suffix.")
                         else:
                             # Non-hash filename: filename uniqueness is the dedup key, skip.
-                            self.duplicate_post = True
+                            self.download_post_metadata = True
                             self.logger(f"   -> Skip (Exists): '{filename_to_save_in_main_path}' already downloaded.")
                             return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
                     except Exception as e:
@@ -1083,7 +1097,6 @@ class PostProcessorWorker:
             if self._check_pause(f"File download attempt for '{api_original_filename}'"): break
             if self.check_cancel() or (skip_event and skip_event.is_set()): break
             try:
-
                 if attempt_num_single_stream > 0:
                     self.logger(f"   Retrying download for '{api_original_filename}' (Overall Attempt {attempt_num_single_stream + 1}/{max_retries + 1})...")
                     time.sleep(retry_delay * (2 ** (attempt_num_single_stream - 1)))
@@ -1268,6 +1281,8 @@ class PostProcessorWorker:
                         # 404 = file not on server (Pawchive pending / never imported).
                         # Silently skip — no need to populate the error dialog.
                         self.logger(f"   ⏳ [404 Not Found] '{api_original_filename}' is not available on the server. Skipping silently.")
+                        self.download_post_metadata = True
+                        log_missing_file(target_folder_path, api_original_filename, file_url, post_page_url, original_post_id_for_log, str(e))
                         return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
                 elif status_code and 500 <= status_code < 600:
                     self.logger(f"   ⚠️ Download Error ({status_code} Server Error): {api_original_filename}. Retrying...")
@@ -1311,6 +1326,8 @@ class PostProcessorWorker:
                             break
                         else:
                             self.logger(f"   ⏳ [404 Not Found] '{api_original_filename}' is not available on the server. Skipping silently.")
+                            self.download_post_metadata = True
+                            log_missing_file(target_folder_path, api_original_filename, file_url, post_page_url, original_post_id_for_log, str(e))
                             return 0, 1, filename_to_save_in_main_path, was_original_name_kept_flag, FILE_DOWNLOAD_STATUS_SKIPPED, None
                     elif status_code and 500 <= status_code < 600:
                         self.logger(f"   ⚠️ Download Error ({status_code} Server Error): {api_original_filename}. Retrying...")
@@ -1333,6 +1350,10 @@ class PostProcessorWorker:
                 if response: response.close()
                 self._emit_signal('file_download_status', False)
 
+        if not (download_successful_flag or self.check_cancel() or (skip_event and skip_event.is_set())):
+            download_post_metadata = True
+            log_missing_file(target_folder_path, api_original_filename, file_url, post_page_url, original_post_id_for_log, str(last_exception_for_retry_later))
+        
         final_total_for_progress = total_size_bytes if download_successful_flag and total_size_bytes > 0 else downloaded_size_bytes
         self._emit_signal('file_progress', api_original_filename, (downloaded_size_bytes, final_total_for_progress))
 
@@ -2497,15 +2518,16 @@ class PostProcessorWorker:
                     
                 if not self.extract_links_only:
                     base_path_for_post_subfolder = determined_post_save_path_for_history
-                    suffix_counter = 0
+                    use_original_name = True
                     folder_creation_successful = False
                     post_id_for_folder = str(self.post.get('id', 'unknown_id'))
+                    suffix = post_id_for_folder
                 
                     while not folder_creation_successful:
-                        if suffix_counter == 0:
+                        if use_original_name:
                             name_candidate = original_cleaned_post_title_for_sub
                         else:
-                            name_candidate = f"{original_cleaned_post_title_for_sub} #{suffix_counter}"
+                            name_candidate = f"{original_cleaned_post_title_for_sub} #{suffix}"
                         
                         potential_post_subfolder_path = os.path.join(base_path_for_post_subfolder, name_candidate)
                         id_file_path = os.path.join(potential_post_subfolder_path, f".postid_{post_id_for_folder}")
@@ -2513,31 +2535,34 @@ class PostProcessorWorker:
                         if not os.path.exists(potential_post_subfolder_path):
                             try:
                                 os.makedirs(potential_post_subfolder_path, exist_ok=True)
-                                if self.create_postid_files:
-                                    with open(id_file_path, 'w') as f:
-                                        f.write(f"{post_id_for_folder}\n{post_page_url}")
+                                if self.create_postid_files: #Add [and not os.path.exists(id_file_path)] after all old postid files have been replaced
+                                    log_postid_file(id_file_path, post_id_for_folder, post_page_url)
                                 
                                 created_post_subfolder_path = potential_post_subfolder_path
                                 final_post_subfolder_name = name_candidate
                                 folder_creation_successful = True
-                                if suffix_counter > 0:
+                                if not use_original_name:
                                     self.logger(f"   Post subfolder name conflict: Using '{final_post_subfolder_name}' to avoid mixing posts.")
                             except OSError as e_mkdir:
                                 self.logger(f"   ❌ Error creating directory '{potential_post_subfolder_path}': {e_mkdir}.")
-                                suffix_counter += 1
+                                suffix = uuid.uuid4().hex[:8]
                                 continue                
                         else:
                             if os.path.exists(id_file_path):
+                                use_original_name = True
+                            else:
+                                use_original_name = False
+                                
+                                with os.scandir(potential_post_subfolder_path) as it:
+                                    use_original_name = not any(e.name.startswith(".postid_") for e in it)
+                                    
+                                if use_original_name and self.create_postid_files:
+                                    log_postid_file(id_file_path, post_id_for_folder, post_page_url)
+                                
+                            if use_original_name:
                                 self.logger(f"   ℹ️ Re-using existing post subfolder: '{name_candidate}'")
                                 final_post_subfolder_name = name_candidate
                                 folder_creation_successful = True
-                            else:
-                                suffix_counter += 1
-                                if suffix_counter > 100:
-                                    self.logger(f"   ⚠️ Exceeded 100 attempts to find unique subfolder for '{original_cleaned_post_title_for_sub}'.")
-                                    final_post_subfolder_name = f"{original_cleaned_post_title_for_sub}_{uuid.uuid4().hex[:8]}"
-                                    os.makedirs(os.path.join(base_path_for_post_subfolder, final_post_subfolder_name), exist_ok=True)
-                                    break
                     determined_post_save_path_for_history = os.path.join(base_path_for_post_subfolder, final_post_subfolder_name)
                 else:
                     final_post_subfolder_name = original_cleaned_post_title_for_sub
@@ -2672,9 +2697,9 @@ class PostProcessorWorker:
                         self.logger(f"   ⚠️ Skipping attachment {idx + 1} for post {post_id}: Missing name (Path: {att_path})")
                 else:
                     self.logger(f"   ⚠️ Skipping invalid attachment {idx + 1} for post {post_id}: {str(att_info)[:100]}")
-                    
+                    self.download_post_metadata = True
                     log_missing_file = True
-                    append_missing_file_data(data, att_info.get('name'), str(att_info))
+                    append_missing_file_data(data, att_info.get('name'), "", str(att_info))
             
             if log_missing_file:
                 log_missing_data(data, determined_post_save_path_for_history, post_page_url, post_id)
@@ -3159,10 +3184,10 @@ class PostProcessorWorker:
                     if comb_doc_path:
                         total_downloaded_this_post += 1
                         
-                if total_downloaded_this_post > 0 or self.duplicate_post:
-                    write_metadata(determined_post_save_path_for_history, post_page_url, post_id, logger=self.logger,)
-                    
-                self.logger(f"   Post {post_id} Summary: Downloaded={total_downloaded_this_post}, Skipped Files={total_skipped_this_post}")
+            if total_downloaded_this_post > 0 or self.download_post_metadata:
+                write_metadata(determined_post_save_path_for_history, post_page_url, post_id, logger=self.logger,)
+                
+            self.logger(f"   Post {post_id} Summary: Downloaded={total_downloaded_this_post}, Skipped Files={total_skipped_this_post}")
 
             if created_post_subfolder_path:
                 try:

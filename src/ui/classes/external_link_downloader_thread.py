@@ -8,7 +8,7 @@ from ...services.drive_downloader import (
     download_direct_file
 )
 
-from ...utils.file_utils import clean_folder_name, log_missing_file
+from ...utils.file_utils import clean_folder_name, log_missing_file, log_postid_file
 from ...core.workers import write_metadata
 
 import os
@@ -103,16 +103,13 @@ class ExternalLinkDownloadThread(QThread):
                 self.file_complete_signal.emit(full_url, True)
                 
             except Exception as e:
-                log_missing_file(final_download_path, full_url, post_url, post_id, str(e))
+                log_missing_file(final_download_path, full_url, full_url, post_url, post_id, str(e))
                 
                 self.progress_signal.emit(f"❌ Error downloading ({platform.upper()}) link '{full_url}': {e}")
                 self.file_complete_signal.emit(full_url, False)
             
+            log_postid_file(id_file_path, post_id, post_url)
             write_metadata(final_download_path, post_url, post_id, self.parent_logger_func)
-            
-            if not os.path.exists(id_file_path):
-                with open(id_file_path, 'w') as f:
-                    f.write(f"{post_id}\n{post_url}")
                     
         self.finished_signal.emit()
         
