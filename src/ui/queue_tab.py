@@ -130,6 +130,12 @@ class QueueTabWidget(QWidget):
         self.server_status_code = 200
         self.server_latency_ms = 45
         self.server_domain = "pawchive.pw"
+        
+        self._ui_events = deque()
+        self._prog_t = {}
+        self._ui_timer = QTimer(self)
+        self._ui_timer.setInterval(20)
+        self._ui_timer.timeout.connect(self._drain_ui_events)
 
         self._setup_ui()
 
@@ -504,8 +510,69 @@ class QueueTabWidget(QWidget):
     # ─────────────────────────────────────────────────────────────────────────
     #  Live Signal Handlers
     # ─────────────────────────────────────────────────────────────────────────
+    
+    def _drain_pending_rows(self):
+        if not self._pending_rows:
+            self._row_timer.stop()
+            return
+        deadline = time.perf_counter() + 0.008      # ~8 ms of work per tick
+        self.files_table.setUpdatesEnabled(False)
+        try:
+            while self._pending_rows and time.perf_counter() < deadline:
+                fk = self._pending_rows.popleft()
+                if fk in self.files_data:
+                    self._update_or_insert_file_row(fk)
+        finally:
+            self.files_table.setUpdatesEnabled(True)
+            
+    def _enqueue_ui_event(self, name, *args):
+        self._ui_events.append((name, args))
+        if not self._ui_timer.isActive():
+            self._ui_timer.start()
+
+    def _drain_ui_events(self):
+        if not self._ui_events:
+            self._ui_timer.stop()
+            return
+        deadline = time.perf_counter() + 0.010          # ~10 ms of work per tick
+        self.files_table.setUpdatesEnabled(False)
+        try:
+            while self._ui_events and time.perf_counter() < deadline:
+                name, args = self._ui_events.popleft()
+                try:
+                    getattr(self, name)(*args)
+                except Exception as e:
+                    print(f"[QueueTab] {name} failed: {e}")
+        finally:
+            self.files_table.setUpdatesEnabled(True)
 
     def on_files_queued(self, files_list: list):
+        self._enqueue_ui_event('_on_files_queued_impl', files_list)
+
+    def on_file_skipped(self, filename: str):
+        self._enqueue_ui_event('_on_file_skipped_impl', filename)
+
+    def on_file_completed(self, file_details_dict: dict):
+        self._enqueue_ui_event('_on_file_completed_impl', file_details_dict)
+
+    def on_file_failed(self, failure_list: list, retryable: bool = False):
+        self._enqueue_ui_event('_on_file_failed_impl', failure_list, retryable)
+
+    def on_download_finished(self):
+        self._enqueue_ui_event('_on_download_finished_impl')
+
+    def on_file_progress(self, filename: str, progress_info):
+        # drop most mid-download ticks; always keep the final one
+        if isinstance(progress_info, tuple) and len(progress_info) == 2:
+            done = progress_info[1] > 0 and progress_info[0] >= progress_info[1]
+            if not done:
+                now = time.monotonic()
+                if now - self._prog_t.get(filename, 0.0) < 0.25:
+                    return
+                self._prog_t[filename] = now
+        self._enqueue_ui_event('_on_file_progress_impl', filename, progress_info)
+
+    def _on_files_queued_impl(self, files_list: list):
         """
         Invoked when candidate files are discovered from processed posts and are
         placed in the queue waiting for worker threads to become available.
@@ -564,11 +631,14 @@ class QueueTabWidget(QWidget):
                 'save_path': "",
                 'error_msg': ""
             }
-            self._update_or_insert_file_row(file_key)
+            self._pending_rows.append(file_key)
 
-        self._recalculate_and_refresh_stats()
+        if self._pending_rows and not self._row_timer.isActive():
+            self._row_timer.start()
+            
+        # self._recalculate_and_refresh_stats()
 
-    def on_file_skipped(self, filename: str):
+    def _on_file_skipped_impl(self, filename: str):
         """
         Invoked when a file is skipped (hash match in DB/cache, already exists on disk,
         or size/filter threshold).
@@ -625,9 +695,9 @@ class QueueTabWidget(QWidget):
         file_item['status'] = 'skipped'
         file_item['speed_bps'] = 0.0
         self._update_or_insert_file_row(file_key)
-        self._recalculate_and_refresh_stats()
+        # self._recalculate_and_refresh_stats()
 
-    def on_file_progress(self, filename: str, progress_info):
+    def _on_file_progress_impl(self, filename: str, progress_info):
         """
         Invoked on each file download chunk or update.
         progress_info:
@@ -744,9 +814,13 @@ class QueueTabWidget(QWidget):
             # File progress cleared, but wait for on_file_completed for final 100%
             pass
 
+        if file_item.get('status') == 'downloading':
+            if now - file_item.get('_ui_t', 0.0) < 0.25:
+                return
+            file_item['_ui_t'] = now
         self._update_or_insert_file_row(file_key)
 
-    def on_file_completed(self, file_details_dict: dict):
+    def _on_file_completed_impl(self, file_details_dict: dict):
         """Invoked when a file has successfully finished downloading."""
         if not file_details_dict:
             return
@@ -904,9 +978,9 @@ class QueueTabWidget(QWidget):
                 file_item['downloaded_bytes'] = file_item['total_bytes']
 
         self._update_or_insert_file_row(file_key)
-        self._recalculate_and_refresh_stats()
+        # self._recalculate_and_refresh_stats()
 
-    def on_file_failed(self, failure_list: list, retryable: bool = False):
+    def _on_file_failed_impl(self, failure_list: list, retryable: bool = False):
         """Invoked when files fail during download."""
         if not failure_list:
             return
@@ -1017,7 +1091,7 @@ class QueueTabWidget(QWidget):
 
             self._update_or_insert_file_row(file_key)
 
-        self._recalculate_and_refresh_stats()
+        # self._recalculate_and_refresh_stats()
 
     def on_overall_progress(self, total: int, processed: int, unit: str = "posts"):
         """Called on batch post-level progress updates."""
@@ -1034,7 +1108,7 @@ class QueueTabWidget(QWidget):
         self.val_queue.setText("Active")
         self._recalculate_and_refresh_stats()
 
-    def on_download_finished(self):
+    def _on_download_finished_impl(self):
         """Called when a download cycle finishes."""
         self.pause_resume_btn.setText(" Pause")
         self.val_speed.setText("0.0 KB/s")
@@ -1070,6 +1144,11 @@ class QueueTabWidget(QWidget):
     # ─────────────────────────────────────────────────────────────────────────
     #  Table Row Rendering & Updating
     # ─────────────────────────────────────────────────────────────────────────
+    
+    def _set_style_if_changed(self, widget, css):
+        if widget.property("_css") != css:
+            widget.setStyleSheet(css)
+            widget.setProperty("_css", css)
 
     def _update_or_insert_file_row(self, file_key: str):
         file_item = self.files_data.get(file_key)
@@ -1084,11 +1163,12 @@ class QueueTabWidget(QWidget):
         if row is None or row >= table.rowCount() or self.row_file_map.get(row) != file_key:
             # Check UserRole for exact unique file_key
             found_row = None
-            for r in range(table.rowCount()):
-                it = table.item(r, 1)
-                if it and it.data(Qt.ItemDataRole.UserRole) == file_key:
-                    found_row = r
-                    break
+            if row is not None:
+                for r in range(table.rowCount()):
+                    it = table.item(r, 1)
+                    if it and it.data(Qt.ItemDataRole.UserRole) == file_key:
+                        found_row = r
+                        break
             if found_row is not None:
                 row = found_row
             else:
@@ -1169,32 +1249,32 @@ class QueueTabWidget(QWidget):
         if status_lbl:
             if status == 'downloading':
                 status_lbl.setText("Downloading")
-                status_lbl.setStyleSheet(
+                self._set_style_if_changed(status_lbl,
                     "background-color: #4A2826; color: #F5B0A8; border: 1px solid #783E3A; "
                     "border-radius: 4px; font-size: 7.5pt; font-weight: bold; padding: 2px 4px;"
                 )
             elif status == 'completed':
                 status_lbl.setText("Completed")
-                status_lbl.setStyleSheet(
+                self._set_style_if_changed(status_lbl,
                     "background-color: #064E3B; color: #6EE7B7; border: 1px solid #059669; "
                     "border-radius: 4px; font-size: 7.5pt; font-weight: bold; padding: 2px 4px;"
                 )
             elif status == 'skipped':
                 status_lbl.setText("Skipped")
-                status_lbl.setStyleSheet(
+                self._set_style_if_changed(status_lbl,
                     "background-color: #312E81; color: #C7D2FE; border: 1px solid #4F46E5; "
                     "border-radius: 4px; font-size: 7.5pt; font-weight: bold; padding: 2px 4px;"
                 )
             elif status == 'failed':
                 status_lbl.setText("Failed")
-                status_lbl.setStyleSheet(
+                self._set_style_if_changed(status_lbl,
                     "background-color: #7F1D1D; color: #FCA5A5; border: 1px solid #DC2626; "
                     "border-radius: 4px; font-size: 7.5pt; font-weight: bold; padding: 2px 4px;"
                 )
                 status_lbl.setToolTip(file_item.get('error_msg') or "Failed")
             else:
                 status_lbl.setText("Queued")
-                status_lbl.setStyleSheet(
+                self._set_style_if_changed(status_lbl,
                     "background-color: #78350F; color: #FDE68A; border: 1px solid #D97706; "
                     "border-radius: 4px; font-size: 7.5pt; font-weight: bold; padding: 2px 4px;"
                 )
@@ -1215,7 +1295,7 @@ class QueueTabWidget(QWidget):
             if status == 'completed':
                 prog_bar.setFormat("%p%")
                 prog_bar.setValue(100)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #059669; border-radius: 4px;"
                     "   text-align: center; color: #FFFFFF; font-size: 8pt; font-weight: bold;"
@@ -1225,7 +1305,7 @@ class QueueTabWidget(QWidget):
             elif status == 'skipped':
                 prog_bar.setFormat("Skipped")
                 prog_bar.setValue(100)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #4F46E5; border-radius: 4px;"
                     "   text-align: center; color: #C7D2FE; font-size: 8pt; font-weight: bold;"
@@ -1248,7 +1328,7 @@ class QueueTabWidget(QWidget):
                     disp = f"Failed ({err_text[:16]})" if len(err_text) <= 20 else "Failed"
                 prog_bar.setFormat(disp)
                 prog_bar.setValue(0)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #7F1D1D; border-radius: 4px;"
                     "   text-align: center; color: #FCA5A5; font-size: 7.5pt; font-weight: bold;"
@@ -1258,7 +1338,7 @@ class QueueTabWidget(QWidget):
             elif status == 'queued':
                 prog_bar.setFormat("Waiting for thread...")
                 prog_bar.setValue(0)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #78350F; border-radius: 4px;"
                     "   text-align: center; color: #FDE68A; font-size: 7.5pt; font-weight: 600;"
@@ -1269,7 +1349,7 @@ class QueueTabWidget(QWidget):
                 prog_bar.setFormat("%p%")
                 pct = min(100, max(0, int((dl_bytes / tot_bytes) * 100)))
                 prog_bar.setValue(pct)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #383D48; border-radius: 4px;"
                     "   text-align: center; color: #FFFFFF; font-size: 8pt; font-weight: bold;"
@@ -1282,7 +1362,7 @@ class QueueTabWidget(QWidget):
             else:
                 prog_bar.setFormat("%p%")
                 prog_bar.setValue(0)
-                prog_bar.setStyleSheet(
+                self._set_style_if_changed(prog_bar,
                     "QProgressBar {"
                     "   background-color: #1A1C20; border: 1px solid #383D48; border-radius: 4px;"
                     "   text-align: center; color: #FFFFFF; font-size: 8pt; font-weight: bold;"
@@ -1529,11 +1609,24 @@ class QueueTabWidget(QWidget):
     #  Batch Job Queue
     # ─────────────────────────────────────────────────────────────────────────
 
-    def _get_pending_job_files(self) -> list:
+    def _get_pending_job_files(self, force=False) -> list:
+        now = time.monotonic()
+        cache = getattr(self, '_jobs_cache', None)
+        
+        if not force and cache is not None and now - self._jobs_cache_t < 3.0:
+            return cache
+        
         jobs_dir = getattr(self.parent_app, 'jobs_dir', '')
+        
         if not jobs_dir or not os.path.exists(jobs_dir):
-            return []
-        return sorted(glob.glob(os.path.join(jobs_dir, "job_*.json")))
+            result = []
+        
+        else:
+            result = sorted(glob.glob(os.path.join(jobs_dir, "*.json")))
+        
+        self._jobs_cache = result
+        self._jobs_cache_t = now
+        return result
 
     def refresh_jobs_queue(self):
         """Scans appdata/jobs and populates the Batch Job Queue page."""
@@ -1541,6 +1634,12 @@ class QueueTabWidget(QWidget):
         scale = self.scale
         self.tab_view.setTabText(1, f"Batch Job Queue ({len(job_files)})")
         self.jobs_count_lbl.setText(f"{len(job_files)} queued batch job(s) found.")
+        
+        if self.tab_view.currentIndex() != 1:
+            return
+        if tuple(job_files) == getattr(self, '_jobs_sig', None):
+            return
+        self._jobs_sig = tuple(job_files)
 
         self.jobs_table.setRowCount(len(job_files))
         for row, job_path in enumerate(job_files):
@@ -1703,6 +1802,7 @@ class QueueTabWidget(QWidget):
                 self.parent_app.cancellation_event.set()
 
     def clear_completed(self):
+        self._ui_events.clear()
         """Cleans up completed items from the table and memory."""
         self.files_data = {
             k: v for k, v in self.files_data.items()

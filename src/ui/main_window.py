@@ -416,6 +416,324 @@ class DownloaderApp (QWidget ):
         self._check_for_patch_update()
         QTimer.singleShot(4000, self._check_and_prune_cache_on_startup)
 
+        
+
+    def __init__(self):
+
+        """
+        Initializes the main application window. 
+        Sets up core variables, creates necessary 'appdata' directories, 
+        loads saved user settings (themes, paths, language), and builds the UI.
+        """
+        super().__init__()
+        
+        if getattr(sys, 'frozen', False):
+            self.app_base_dir = os.path.dirname(sys.executable)
+        else:
+            self.app_base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+            
+        user_data_path = os.path.join(self.app_base_dir, "appdata")
+        os.makedirs(user_data_path, exist_ok=True)
+        self.user_data_path = user_data_path
+        
+        ini_path = os.path.join(user_data_path, "config.ini")
+        self.settings = QSettings(ini_path, QSettings.IniFormat)
+        
+        self.active_update_profile = None
+        self.new_posts_for_update = []
+        self.active_update_profiles_list = []
+        self.fetched_posts_for_batch_update = []
+        self.is_ready_to_download_batch_update = False
+        self.is_finishing = False 
+        self.finish_lock = threading.Lock() 
+        self.add_info_in_pdf_setting = False
+        
+        self.patch_update_available = False
+        self.patch_download_url = ""
+
+        saved_res = self.settings.value(RESOLUTION_KEY, "Auto")
+        if saved_res != "Auto":
+            try:
+                width, height = map(int, saved_res.split('x'))
+                self.resize(width, height)
+                self._center_on_screen() 
+            except ValueError:
+                pass
+
+        self.jobs_dir = os.path.join(self.user_data_path, "jobs")
+        os.makedirs(self.jobs_dir, exist_ok=True)
+        self.is_running_job_queue = False
+        self.current_job_file = None
+
+        self.config_file = os.path.join(user_data_path, "Known.txt")
+        self.session_file_path = os.path.join(user_data_path, "session.json")
+        self.persistent_history_file = os.path.join(user_data_path, "download_history.json")
+
+        self.download_thread = None
+        self.thread_pool = None
+        self.cancellation_event = threading.Event()
+        self.early_stop_event = threading.Event()
+        self.session_lock = threading.Lock()
+        self.interrupted_session_data = None
+        self.is_restore_pending = False
+        self.external_link_download_thread = None
+        self.pause_event = threading.Event()
+        self.active_futures = []
+        self.total_posts_to_process = 0
+        self.dynamic_character_filter_holder = DynamicFilterHolder()
+        self.processed_posts_count = 0
+        self.creator_name_cache = {}
+        self.log_signal.emit(f"ℹ️ App base directory: {self.app_base_dir}")
+        self.log_signal.emit(f"ℹ️ Persistent history file path set to: {self.persistent_history_file}")
+        self.last_downloaded_files_details = deque(maxlen=3)
+        self.download_history_candidates = deque(maxlen=8)
+        self.final_download_history_entries = []
+        self.favorite_download_queue = deque()
+        self.is_processing_favorites_queue = False
+        self.current_processing_favorite_item_info = None 
+        self.download_counter = 0
+        self.permanently_failed_files_for_dialog = []
+        self.last_link_input_text_for_queue_sync = ""
+        self.is_fetcher_thread_running = False
+        self._restart_pending = False
+        self.download_history_log = deque(maxlen=50)
+        self.skip_counter = 0
+        self.all_kept_original_filenames = []
+        self.cancellation_message_logged_this_session = False
+        self.favorite_scope_toggle_button = None
+        self.favorite_download_scope = FAVORITE_SCOPE_SELECTED_LOCATION
+        self.manga_mode_checkbox = None
+        self.selected_cookie_filepath = None
+        self.retryable_failed_files_info = []
+        self.is_paused = False
+        self.is_export_all_links_session = False
+        self.export_all_links_buffer = []  # accumulates {'post_id', 'post_title', 'url', 'filename'} per post
+        self.worker_to_gui_queue = queue.Queue()
+        self.gui_update_timer = QTimer(self)
+        
+        self._log_buffer = []
+        self._log_flush_timer = QTimer(self)
+        self._log_flush_timer.setInterval(150)
+        self._log_flush_timer.timeout.connect(self._flush_log_buffer)
+        self._log_flush_timer.start()
+
+        self.actual_gui_signals = PostProcessorSignals()
+        self.worker_signals = PostProcessorSignals()
+        self.prompt_mutex = QMutex()
+        self._add_character_response = None
+        self._original_scan_content_tooltip = ("If checked, the downloader will scan the HTML content of posts for image URLs (from <img> tags or direct links).\n"
+                                               "now This includes resolving relative paths from <img> tags to full URLs.\n"
+                                               "Relative paths in <img> tags (e.g., /data/image.jpg) will be resolved to full URLs.\n"
+                                               "Useful for cases where images are in the post description but not in the API's file/attachment list.")
+        self.downloaded_files = set()
+        self.downloaded_files_lock = threading.Lock()
+        self.downloaded_file_hashes = set()
+        self.downloaded_file_hashes_lock = threading.Lock()
+        self.show_external_links = False
+        self.external_link_queue = deque()
+        self._is_processing_external_link_queue = False
+        self._current_link_post_title = None
+        self.extracted_links_cache = []
+        self.manga_rename_toggle_button = None
+        self.favorite_mode_checkbox = None
+        self.url_or_placeholder_stack = None
+        self.url_input_widget = None
+        self.url_placeholder_widget = None
+        self.favorite_action_buttons_widget = None
+        self.favorite_mode_artists_button = None
+        self.favorite_mode_posts_button = None
+        self.standard_action_buttons_widget = None
+        self.bottom_action_buttons_stack = None
+        self.main_log_output = None
+        self.external_log_output = None
+        self.log_splitter = None
+        self.main_splitter = None
+        self.reset_button = None
+        self.progress_log_label = None
+        self.log_verbosity_toggle_button = None
+        self.missed_character_log_output = None
+        self.log_view_stack = None
+        self.current_log_view = 'progress'
+        self.link_search_input = None
+        self.link_search_button = None
+        self.export_links_button = None
+        self.radio_only_links = None
+        self.radio_only_archives = None
+        self.missed_title_key_terms_count = {}
+        self.missed_title_key_terms_examples = {}
+        self.logged_summary_for_key_term = set()
+        self.STOP_WORDS = set(["a", "an", "the", "is", "was", "were", "of", "for", "with", "in", "on", "at", "by", "to", "and", "or", "but", "i", "you", "he", "she", "it", "we", "they", "my", "your", "his", "her", "its", "our", "their", "com", "net", "org", "www"])
+        self.already_logged_bold_key_terms = set()
+        self.missed_key_terms_buffer = []
+        self.char_filter_scope_toggle_button = None
+        self.skip_words_scope = SKIP_SCOPE_POSTS
+        self.char_filter_scope = CHAR_SCOPE_TITLE
+        self.folder_scope_toggle_button = None
+        self.folder_scope = self.settings.value(FOLDER_SCOPE_KEY, FOLDER_SCOPE_TARGET, type=str)
+        if self.folder_scope not in (FOLDER_SCOPE_TARGET, FOLDER_SCOPE_CREATOR):
+            self.folder_scope = FOLDER_SCOPE_TARGET
+        self.date_filter_checkbox = None
+        self.date_filter_mode_button = None
+        self.date_filter_start_input = None
+        self.date_filter_end_input = None
+        self.date_filter_sep_label = None
+        self.date_filter_enabled = self.settings.value(DATE_FILTER_ENABLED_KEY, False, type=bool)
+        self.date_filter_mode = self.settings.value(DATE_FILTER_MODE_KEY, DATE_FILTER_EXACT, type=str)
+        if self.date_filter_mode not in (DATE_FILTER_EXACT, DATE_FILTER_AFTER, DATE_FILTER_BEFORE, DATE_FILTER_RANGE):
+            self.date_filter_mode = DATE_FILTER_EXACT
+        self.date_filter_start = self.settings.value(DATE_FILTER_START_KEY, "", type=str)
+        self.date_filter_end = self.settings.value(DATE_FILTER_END_KEY, "", type=str)
+        self.manga_filename_style = self.settings.value(MANGA_FILENAME_STYLE_KEY, STYLE_POST_TITLE, type=str)
+        self.custom_manga_filename_format = self.settings.value(MANGA_CUSTOM_FORMAT_KEY, "{published} {title}", type=str)        
+        self.manga_custom_date_format = self.settings.value(MANGA_CUSTOM_DATE_FORMAT_KEY, "YYYY-MM-DD", type=str) 
+        self.custom_manga_suffix_format = self.settings.value(MANGA_CUSTOM_SUFFIX_FORMAT_KEY, "001", type=str)
+        self.current_theme = self.settings.value(THEME_KEY, "dark", type=str)
+        self.only_links_log_display_mode = LOG_DISPLAY_LINKS
+        self.mega_download_log_preserved_once = False
+        self.allow_multipart_download_setting = False
+        self.multipart_scope = 'both'
+        self.multipart_parts_count = 4     
+        self.multipart_min_size_mb = 50 
+        self.use_cookie_setting = False
+        self.scan_content_images_setting = self.settings.value(SCAN_CONTENT_IMAGES_KEY, False, type=bool)
+        self.cookie_text_setting = ""
+        self.current_selected_language = self.settings.value(LANGUAGE_KEY, "en", type=str)
+        self.more_filter_scope = None 
+        self.text_export_format = 'pdf'
+        self.single_pdf_setting = False
+        self.combined_download_pdf_setting = False  # Combined mode: download files + PDF alongside
+        self.keep_duplicates_mode = DUPLICATE_HANDLING_HASH
+        self.keep_duplicates_limit = 0 
+        self.downloaded_hash_counts = defaultdict(int)
+        self.downloaded_hash_counts_lock = threading.Lock()
+        self.session_temp_files = []
+        self.single_pdf_mode = False
+
+        self.temp_pdf_content_list = []
+        self.last_effective_download_dir = None
+        self.save_creator_json_enabled_this_session = True 
+        self.create_postid_files = self.settings.value(CREATE_POSTID_KEY, True, type=bool)
+        self.date_prefix_format = self.settings.value(DATE_PREFIX_FORMAT_KEY, "[YYYY-MM-DD] {post}", type=str)
+        self.is_single_post_session = False 
+        self.discord_download_scope = 'files' 
+        self.is_fetching_only = False
+        self.fetched_posts_for_download = []
+        self.is_ready_to_download_fetched = False 
+        self.last_logged_filter_mode = None
+        self.last_logged_external_link_status = None
+        self.UI_PROFILES = {
+            'kemono': {
+                'enabled_radios': ['radio_all', 'radio_videos', 'radio_only_archives', 'radio_only_audio', 'radio_only_links', 'radio_more', 'radio_images'],
+                'enabled_checkboxes': ['download_thumbnails_checkbox', 'scan_content_images_checkbox', 'keep_duplicates_checkbox'],
+                'advanced_enabled': True,
+                'filters_enabled': True,
+                'force_radio': None
+            },
+            'image_only': {
+                'enabled_radios': ['radio_images'], 
+                'enabled_checkboxes': [], 
+                'advanced_enabled': False,
+                'filters_enabled': False,
+                'force_radio': 'radio_images'
+            },
+            'file_host': {
+                'enabled_radios': ['radio_all', 'radio_only_archives'],
+                'enabled_checkboxes': [],
+                'advanced_enabled': False,
+                'filters_enabled': False,
+                'force_radio': 'radio_all'
+            }
+        }
+
+
+
+        print(f"[Config] Known.txt will be loaded/saved at: {self.config_file}")
+
+        try:
+            app_icon = get_app_icon_object()
+            if app_icon and not app_icon.isNull():
+                self.setWindowIcon(app_icon)
+            else:
+                for cand in ('Pawchive.ico', 'Pawchive.png', 'Kemono.ico'):
+                    cand_path = os.path.join(self.app_base_dir, 'assets', cand)
+                    if os.path.exists(cand_path):
+                        self.setWindowIcon(QIcon(cand_path))
+                        break
+        except Exception as e_icon_app:
+            self.log_signal.emit(f"❌ Error setting main window icon in DownloaderApp init: {e_icon_app}")
+
+        self.url_label_widget = None
+        self.download_location_label_widget = None
+        self.remove_from_filename_label_widget = None
+        self.skip_words_label_widget = None
+        self.setWindowTitle(f"Pawchive Downloader v{APP_VERSION}")
+        setup_ui(self)
+        self._setup_system_tray()
+        
+        # Initialize Auto Sync Manager
+        self.is_silent_background_sync = False
+        self.active_sync_log_dialog = getattr(self, 'sync_tab', None)
+        self.auto_sync_manager = AutoSyncManager(self)
+        
+        self._connect_signals()
+
+        if self.main_log_output: self.main_log_output.document().setMaximumBlockCount(10000)
+        if self.external_log_output: self.external_log_output.document().setMaximumBlockCount(10000)
+        if hasattr(self, 'missed_character_log_output') and self.missed_character_log_output:
+            self.missed_character_log_output.document().setMaximumBlockCount(10000)
+        
+        if hasattr(self, 'character_input'):
+            self.character_input.setToolTip(self._tr("character_input_tooltip", "Enter character names (comma-separated)..."))
+        self.log_signal.emit(f"ℹ️ filename style loaded: '{self.manga_filename_style}'")
+        self.log_signal.emit(f"ℹ️ Skip words scope loaded: '{self.skip_words_scope}'")
+        self.log_signal.emit(f"ℹ️ Character filter scope set to default: '{self.char_filter_scope}'")
+        self.log_signal.emit(f"ℹ️ Download folder scope loaded: '{self.folder_scope}'")
+        self.log_signal.emit(f"ℹ️ Application language loaded: '{self.current_selected_language.upper()}' (UI may not reflect this yet).")
+        self._retranslate_main_ui()
+        self._load_persistent_history()
+        self._load_saved_download_location()
+        self._load_saved_cookie_settings()
+        self._load_creator_name_cache_from_json() 
+        self._update_button_states_and_connections()
+        self._check_for_interrupted_session()
+        self._cleanup_after_update() 
+        self._check_for_patch_update()
+        QTimer.singleShot(4000, self._check_and_prune_cache_on_startup)
+        
+        """ Diagnostic function
+        self._hb = time.monotonic()
+        self._hb_timer = QTimer(self)
+        self._hb_timer.setInterval(50)
+        self._hb_timer.timeout.connect(lambda: setattr(self, '_hb', time.monotonic()))
+        self._hb_timer.start()
+
+        main_id = threading.get_ident()
+        log_path = os.path.join(self.user_data_path, "freeze_log.txt")
+
+        def _watchdog():
+            try:
+                with open(log_path, "a", encoding="utf-8") as f:
+                    f.write(f"\n[WATCHDOG STARTED {time.strftime('%H:%M:%S')}]\n")
+            except Exception as e:
+                self.log_signal.emit(f"⚠️ Watchdog can't write {log_path}: {e}")
+                return
+            stalled = False
+            while True:
+                time.sleep(0.1)
+                lag = time.monotonic() - self._hb
+                if lag > 0.2 and not stalled:
+                    stalled = True
+                    frame = sys._current_frames().get(main_id)
+                    stack = "".join(traceback.format_stack(frame)[-6:]) if frame else "?"
+                    with open(log_path, "a", encoding="utf-8") as f:
+                        f.write(f"\n[FREEZE {time.strftime('%H:%M:%S')}] blocked {lag:.2f}s+ at:\n{stack}")
+                elif lag <= 0.2:
+                    stalled = False
+
+        threading.Thread(target=_watchdog, daemon=True, name="Watchdog").start()
+        self.log_signal.emit(f"ℹ️ Watchdog writing to: {log_path}")
+        """
+        
     def _check_and_prune_cache_on_startup(self):
         """Checks cache size on startup and evicts oldest preview files if exceeding limit."""
         try:
@@ -7141,7 +7459,7 @@ class DownloaderApp (QWidget ):
         self .custom_folder_input .clear ();self .character_input .clear ();
         self .skip_words_input .clear ();self .start_page_input .clear ();self .end_page_input .clear ();self .new_char_input .clear ();
         if hasattr (self ,'remove_from_filename_input'):self .remove_from_filename_input .clear ()
-        self .character_search_input .clear ();self .thread_count_input .setText ("4");self .radio_archives .setChecked (True );
+        self .character_search_input .clear ();self .thread_count_input .setText ("4");self .radio_only_archives .setChecked (True );
         self .skip_zip_checkbox .setChecked (False );self .download_thumbnails_checkbox .setChecked (False );
         self .compress_images_checkbox .setChecked (False );self .use_subfolders_checkbox .setChecked (False );
         self.use_subfolder_per_post_checkbox .setChecked (True );self .use_multithreading_checkbox .setChecked (False );
