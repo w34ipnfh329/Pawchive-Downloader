@@ -23,7 +23,7 @@ from collections import deque, defaultdict, Counter
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, CancelledError
 
-from PySide6.QtGui import QIcon, QIntValidator, QDesktopServices, QTextCharFormat, QAction
+from PySide6.QtGui import QIcon, QIntValidator, QDesktopServices, QTextCharFormat, QAction, QTextCursor
 from .assets import get_asset_path, get_asset_html_path
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QLineEdit, QTextEdit, QPushButton,
@@ -226,6 +226,13 @@ class DownloaderApp (QWidget ):
         self.export_all_links_buffer = []  # accumulates {'post_id', 'post_title', 'url', 'filename'} per post
         self.worker_to_gui_queue = queue.Queue()
         self.gui_update_timer = QTimer(self)
+        
+        self._log_buffer = []
+        self._log_flush_timer = QTimer(self)
+        self._log_flush_timer.setInterval(150)
+        self._log_flush_timer.timeout.connect(self._flush_log_buffer)
+        self._log_flush_timer.start()
+
         self.actual_gui_signals = PostProcessorSignals()
         self.worker_signals = PostProcessorSignals()
         self.prompt_mutex = QMutex()
@@ -1838,7 +1845,9 @@ class DownloaderApp (QWidget ):
 
     def _process_worker_queue (self ):
         """Processes messages from the worker queue and emits Qt signals from the GUI thread."""
-        while not self .worker_to_gui_queue .empty ():
+        deadline = time.monotonic() + 0.015
+        
+        while time.monotonic() < deadline and not self.worker_to_gui_queue.empty():
             try :
                 item =self .worker_to_gui_queue .get_nowait ()
                 signal_type =item .get ('type')
@@ -3019,12 +3028,12 @@ class DownloaderApp (QWidget ):
                 fetched_count = int(parts[1])
                 page_num = int(parts[2])
                 self.progress_label.setText(self._tr("progress_fetching_manga_pages", "Progress: Fetching Page {page} ({count} posts found)...").format(page=page_num, count=fetched_count))
-                QCoreApplication.processEvents() 
+                # QCoreApplication.processEvents() 
             except (ValueError, IndexError):
                 try:
                     fetched_count = int(message.split(":")[1])
                     self.progress_label.setText(self._tr("progress_fetching_manga_posts", "Progress: Fetching Manga Posts ({count})...").format(count=fetched_count))
-                    QCoreApplication.processEvents()
+                    # QCoreApplication.processEvents()
                 except (ValueError, IndexError):
                     pass 
             return 
@@ -3068,6 +3077,17 @@ class DownloaderApp (QWidget ):
         
         try:
             if is_html_message:
+                self._flush_log_buffer()   # keep ordering
+                safe_message = str(message[len(HTML_PREFIX):]).replace('\x00', '[NULL]')
+                self.main_log_output.append(safe_message)
+            else:
+                self._log_buffer.append(str(message).replace('\x00', '[NULL]'))
+        except Exception as e:
+            print(f"GUI Main Log Error: {e}\nOriginal Message: {message}")
+        
+        """ 
+        try:
+            if is_html_message:
                 display_message = message[len(HTML_PREFIX):]
                 safe_message = str(display_message).replace('\x00', '[NULL]')
                 self.main_log_output.append(safe_message)
@@ -3084,7 +3104,27 @@ class DownloaderApp (QWidget ):
                 
         except Exception as e:
             print(f"GUI Main Log Error: {e}\nOriginal Message: {message}")
-  
+        """
+        
+    def _flush_log_buffer(self):
+        if not self._log_buffer or not self.main_log_output:
+            return
+        text = "\n".join(self._log_buffer)
+        self._log_buffer.clear()
+
+        sb = self.main_log_output.verticalScrollBar()
+        at_bottom = sb.value() >= sb.maximum() - 30
+
+        doc = self.main_log_output.document()
+        cursor = QTextCursor(doc)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if not doc.isEmpty():
+            cursor.insertBlock()
+        cursor.insertText(text, QTextCharFormat())
+
+        if at_bottom:
+            sb.setValue(sb.maximum())
+            
     def _extract_key_term_from_title (self ,title ):
         if not title :
             return None 
@@ -3159,12 +3199,12 @@ class DownloaderApp (QWidget ):
         external_dl_thread_active =hasattr (self ,'external_link_download_thread')and self .external_link_download_thread is not None and self .external_link_download_thread .isRunning ()
         
         fetching_only_active = hasattr(self, 'is_fetching_only') and self.is_fetching_only
-        print("--- DEBUG: _is_download_active check ---")
-        print(f"  single_thread_active: {single_thread_active} (thread is {self.download_thread})")
-        print(f"  is_fetcher_thread_running: {self.is_fetcher_thread_running}")
-        print(f"  is_fetching_only: {self.is_fetching_only}")
+        # print("--- DEBUG: _is_download_active check ---")
+        # print(f"  single_thread_active: {single_thread_active} (thread is {self.download_thread})")
+        # print(f"  is_fetcher_thread_running: {self.is_fetcher_thread_running}")
+        # print(f"  is_fetching_only: {self.is_fetching_only}")
         result = single_thread_active or fetcher_active or pool_has_active_tasks or retry_pool_active or external_dl_thread_active or fetching_only_active
-        print(f"  ==> Returning: {result}")
+        # print(f"  ==> Returning: {result}")
         return result
 
     def handle_external_link_signal (self, post_title, link_text, link_url, platform, decryption_key, date="", post_url="", post_id=""):
@@ -8404,7 +8444,7 @@ class DownloaderApp (QWidget ):
         
         self.set_ui_enabled(False)
         self.progress_label.setText(self._tr("progress_fetching_all_posts", "Progress: Fetching all post pages..."))
-        QCoreApplication.processEvents()
+        # QCoreApplication.processEvents()
 
         try:
             post_generator = download_from_api(

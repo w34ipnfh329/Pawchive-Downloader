@@ -968,22 +968,22 @@ class PostProcessorWorker:
             is_audio_type = is_audio(api_original_filename)
             if self.filter_mode == 'archive':
                 if not is_archive_type:
-                    self.logger(f"   -> Filter Skip (Archive Mode): '{api_original_filename}' (Not an Archive).")
+                    #self.logger(f"   -> Filter Skip (Archive Mode): '{api_original_filename}' (Not an Archive).")
                     return 0, 1, api_original_filename, False, FILE_DOWNLOAD_STATUS_SKIPPED, None
             elif self.filter_mode == 'image':
                 if not is_img_type:
-                    self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Image).")
+                    #self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Image).")
                     return 0, 1, api_original_filename, False, FILE_DOWNLOAD_STATUS_SKIPPED, None
             elif self.filter_mode == 'video':
                 if not is_vid_type:
-                    self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Video).")
+                    #self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Video).")
                     return 0, 1, api_original_filename, False, FILE_DOWNLOAD_STATUS_SKIPPED, None
             elif self.filter_mode == 'audio':
                 if not is_audio_type:
-                    self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Audio).")
+                    #self.logger(f"   -> Filter Skip: '{api_original_filename}' (Not Audio).")
                     return 0, 1, api_original_filename, False, FILE_DOWNLOAD_STATUS_SKIPPED, None
             if (self.skip_zip) and is_archive(api_original_filename):
-                self.logger(f"   -> Pref Skip: '{api_original_filename}' (Archive).")
+                #self.logger(f"   -> Pref Skip: '{api_original_filename}' (Archive).")
                 return 0, 1, api_original_filename, False, FILE_DOWNLOAD_STATUS_SKIPPED, None
         try:
             os.makedirs(target_folder_path, exist_ok=True)
